@@ -864,6 +864,14 @@ export {
 } from './reports.ts'
 
 export {
+  clearDropboxCursor,
+  type DropboxFolder,
+  getDropboxFolder,
+  setDropboxCursor,
+  setDropboxFolderPath,
+} from './dropbox-folder.ts'
+
+export {
   deleteOAuthToken,
   getOAuthToken,
   listRefusedOAuthGrants,

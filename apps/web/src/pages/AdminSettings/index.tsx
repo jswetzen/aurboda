@@ -177,6 +177,104 @@ function GravlApiSection() {
 }
 
 // eslint-disable-next-line complexity -- simple form with save/clear handlers
+function DropboxApiSection() {
+  const queryClient = useQueryClient()
+  const { data: settings } = useQuery({
+    queryFn: fetchAdminSettings,
+    queryKey: ['adminSettings'],
+  })
+
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>({ status: 'idle' })
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+
+  const idSet = settings?.dropbox_app_key_set ?? false
+  const secretSet = settings?.dropbox_app_secret_set ?? false
+  const redirectUri = settings?.dropbox_redirect_uri
+
+  const saveDropbox = useCallback(
+    async (params: { dropbox_app_key?: string | null; dropbox_app_secret?: string | null }) => {
+      setSaveStatus({ status: 'saving' })
+      try {
+        const result = await updateAdminSettings(params)
+        queryClient.setQueryData(['adminSettings'], result)
+        setClientId('')
+        setClientSecret('')
+        setSaveStatus({ status: 'saved', time: new Date() })
+      } catch (err) {
+        setSaveStatus({ error: getErrorMessage(err), status: 'error' })
+      }
+    },
+    [queryClient],
+  )
+
+  const handleSave = useCallback(() => {
+    if (!clientId && !clientSecret) return
+    saveDropbox({
+      ...(clientId ? { dropbox_app_key: clientId } : {}),
+      ...(clientSecret ? { dropbox_app_secret: clientSecret } : {}),
+    })
+  }, [clientId, clientSecret, saveDropbox])
+
+  const handleClear = useCallback(
+    () => saveDropbox({ dropbox_app_key: null, dropbox_app_secret: null }),
+    [saveDropbox],
+  )
+
+  return (
+    <div class="form-field">
+      <div class="section-header-row">
+        <label>Dropbox API</label>
+        <SaveStatusIndicator state={saveStatus} />
+      </div>
+      {(idSet || secretSet) && (
+        <p class={`connected-status${idSet && secretSet ? '' : ' warning'}`}>
+          {idSet && secretSet ? 'Configured' : 'Partially configured'}
+        </p>
+      )}
+      <div class="api-key-input-row">
+        <input
+          type="text"
+          value={clientId}
+          onInput={(e) => setClientId((e.target as HTMLInputElement).value)}
+          placeholder={idSet ? 'Enter new app key to update' : 'App key'}
+        />
+      </div>
+      <div class="api-key-input-row">
+        <input
+          type="password"
+          value={clientSecret}
+          onInput={(e) => setClientSecret((e.target as HTMLInputElement).value)}
+          placeholder={secretSet ? 'Enter new app secret to update' : 'App secret'}
+        />
+        {(idSet || secretSet) && (
+          <button type="button" class="clear-button" onClick={handleClear}>
+            Clear
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        class="generate-button"
+        onClick={handleSave}
+        disabled={!clientId && !clientSecret}
+      >
+        Save Dropbox Credentials
+      </button>
+      <p class="field-description">
+        Lets users import activity files (such as Wahoo rides) from a Dropbox folder. Create an app in the{' '}
+        <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener noreferrer">
+          Dropbox App Console
+        </a>{' '}
+        with Scoped access and Full Dropbox, enable the <code>files.metadata.read</code>,{' '}
+        <code>files.content.read</code> and <code>account_info.read</code> permissions, and register the
+        redirect URI <code>{redirectUri ?? '…'}</code>.
+      </p>
+    </div>
+  )
+}
+
+// eslint-disable-next-line complexity -- simple form with save/clear handlers
 function GarminApiSection() {
   const queryClient = useQueryClient()
   const { data: settings } = useQuery({
@@ -646,6 +744,8 @@ function IntegrationsSection() {
       <StravaApiSection />
 
       <GravlApiSection />
+
+      <DropboxApiSection />
 
       <GarminApiSection />
 

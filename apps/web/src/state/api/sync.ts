@@ -2,6 +2,9 @@ import type {
   AuthActionResponse,
   CompleteOAuthBody,
   ConnectGarminPersonalKeyBody,
+  DropboxFolderResponse,
+  DropboxSyncResponse,
+  DropboxSyncStatusResponse,
   GarminLoginResponse,
   OAuthConnectUrlResponse,
   GarminSyncResponse,
@@ -15,6 +18,7 @@ import type {
   HomeAssistantEntitiesResponse,
   HomeAssistantSyncResponse,
   HomeAssistantSyncStatusResponse,
+  SetDropboxFolderBody,
   SyncWeatherBody,
   WeatherSyncResponse,
   WeatherSyncStatusResponse,
@@ -134,9 +138,10 @@ export const getGarminOAuthConnectUrl = async (): Promise<string> => {
   return response.data.url
 }
 
-export type OAuthProvider = 'garmin' | 'gravl' | 'oura' | 'strava'
+export type OAuthProvider = 'dropbox' | 'garmin' | 'gravl' | 'oura' | 'strava'
 
 const OAUTH_COMPLETE_PATHS: Record<OAuthProvider, string> = {
+  dropbox: '/auth/dropbox/complete',
   garmin: '/auth/garmin/oauth/complete',
   gravl: '/auth/gravl/complete',
   oura: '/auth/oura/complete',
@@ -295,6 +300,61 @@ export const syncWeather = async (body: SyncWeatherBody = {}): Promise<WeatherSy
 export const fetchWeatherSyncStatus = async (): Promise<WeatherSyncStatusResponse> => {
   const { token } = auth.value
   const response = await axios.get<WeatherSyncStatusResponse>(`${API_URL}/sync/weather/status`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  return response.data
+}
+
+export const getDropboxConnectUrl = async (): Promise<string> => {
+  const { token } = auth.value
+  const response = await axios.get<OAuthConnectUrlResponse>(`${API_URL}/auth/dropbox/connect`, {
+    headers: { Authorization: `Bearer ${token}` },
+    validateStatus: () => true,
+  })
+  if (!response.data.url) throw new Error(response.data.error ?? 'Dropbox sign-in is not available')
+  return response.data.url
+}
+
+export const disconnectDropbox = async (): Promise<AuthActionResponse> => {
+  const { token } = auth.value
+  const response = await axios.post<AuthActionResponse>(
+    `${API_URL}/auth/dropbox/disconnect`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
+  return response.data
+}
+
+export const syncDropbox = async (): Promise<DropboxSyncResponse> => {
+  const { token } = auth.value
+  const response = await axios.post<DropboxSyncResponse>(
+    `${API_URL}/sync/dropbox`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
+  return response.data
+}
+
+export const fetchDropboxSyncStatus = async (): Promise<DropboxSyncStatusResponse> => {
+  const { token } = auth.value
+  const response = await axios.get<DropboxSyncStatusResponse>(`${API_URL}/sync/dropbox/status`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  return response.data
+}
+
+export const fetchDropboxFolder = async (): Promise<DropboxFolderResponse> => {
+  const { token } = auth.value
+  const response = await axios.get<DropboxFolderResponse>(`${API_URL}/dropbox/folder`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  return response.data
+}
+
+export const updateDropboxFolder = async (folderPath: string): Promise<DropboxFolderResponse> => {
+  const { token } = auth.value
+  const body: SetDropboxFolderBody = { folder_path: folderPath }
+  const response = await axios.put<DropboxFolderResponse>(`${API_URL}/dropbox/folder`, body, {
     headers: { Authorization: `Bearer ${token}` },
   })
   return response.data

@@ -324,6 +324,9 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     garminPushStates,
     garminBackfillStates,
     isAdmin,
+    dropboxToken,
+    dropboxAppKey,
+    dropboxAppSecret,
   ] = await Promise.all([
     getSettings(user),
     getOAuthToken(user, 'oura'),
@@ -345,6 +348,9 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     getAllSyncStates(user, GARMIN_PUSH_PROVIDER),
     getAllSyncStates(user, GARMIN_BACKFILL_PROVIDER),
     centralDb.isAdmin(user),
+    getOAuthToken(user, 'dropbox'),
+    centralDb.getServerSetting('dropbox_app_key'),
+    centralDb.getServerSetting('dropbox_app_secret'),
   ])
   const { zones, source } = hrZonesFromSettings(settings)
   // Mirrors the client's credential order: an OAuth grant wins over a pasted token.
@@ -366,6 +372,8 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
 
   return {
     ...withDefaults(settings),
+    dropbox_configured: !!dropboxAppKey && !!dropboxAppSecret,
+    dropbox_connected: dropboxToken !== null && dropboxToken.access_token !== '',
     garmin_connected: garmin.session || garmin.personal_key.connected || garminOAuth.connected,
     garmin_data_sources: garminDataSources(delivers, garmin, now),
     garmin_oauth: garminOAuth,
@@ -411,6 +419,8 @@ const buildErrorSettingsResponse = async (errorMessage: string): Promise<Setting
   ])
   return {
     ...settingsWithDefaultsSchema.parse({}),
+    dropbox_configured: false,
+    dropbox_connected: false,
     error: errorMessage,
     goals: defaultGoals,
     gravl_configured: false,

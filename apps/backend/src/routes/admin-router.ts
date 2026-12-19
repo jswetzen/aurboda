@@ -77,7 +77,7 @@ export const createAdminRouter = (
   adminUsers: AdminUsers,
   invitationAuth: InvitationAuth,
   webHost: string,
-  redirectUris: { garmin: string; garminPush: string; gravl: string },
+  redirectUris: { dropbox: string; garmin: string; garminPush: string; gravl: string },
   userExists: (username: string) => Promise<boolean>,
   ouraWebhookManager?: OuraWebhookManager | null,
   deleteAccount?: AccountDeleter,
@@ -115,6 +115,8 @@ export const createAdminRouter = (
       contacts,
       garminPersonalKeyEnabled,
       smtp,
+      dropboxAppKey,
+      dropboxAppSecret,
     ] = await Promise.all([
       centralDb.getSignupMode(),
       centralDb.getAdminCount(),
@@ -140,6 +142,8 @@ export const createAdminRouter = (
       readSupportContacts(centralDb),
       readGarminPersonalKeyEnabled(centralDb),
       readSmtpSettings(centralDb),
+      centralDb.getServerSetting('dropbox_app_key'),
+      centralDb.getServerSetting('dropbox_app_secret'),
     ])
     return {
       admin_count: adminCount,
@@ -147,6 +151,9 @@ export const createAdminRouter = (
       billing_enabled: billing.enabled,
       contact_fediverse: contacts.contact_fediverse,
       contact_reddit: contacts.contact_reddit,
+      dropbox_app_key_set: !!dropboxAppKey,
+      dropbox_app_secret_set: !!dropboxAppSecret,
+      dropbox_redirect_uri: redirectUris.dropbox,
       email_enabled: isSmtpConfigured(smtp),
       garmin_client_id_set: !!garminClientId,
       garmin_client_secret_set: !!garminClientSecret,
@@ -208,6 +215,8 @@ export const createAdminRouter = (
         blog_username,
         contact_fediverse,
         contact_reddit,
+        dropbox_app_key,
+        dropbox_app_secret,
         garmin_client_id,
         garmin_client_secret,
         garmin_personal_key_enabled,
@@ -297,6 +306,12 @@ export const createAdminRouter = (
       }
       if (garmin_client_secret !== undefined) {
         await centralDb.setServerSetting('garmin_client_secret', garmin_client_secret ?? '')
+      }
+      if (dropbox_app_key !== undefined) {
+        await centralDb.setServerSetting('dropbox_app_key', dropbox_app_key ?? '')
+      }
+      if (dropbox_app_secret !== undefined) {
+        await centralDb.setServerSetting('dropbox_app_secret', dropbox_app_secret ?? '')
       }
       if (gravl_client_id !== undefined) {
         await centralDb.setServerSetting('gravl_client_id', gravl_client_id ?? '')
