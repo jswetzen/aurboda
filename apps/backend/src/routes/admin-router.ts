@@ -82,6 +82,7 @@ export const createAdminRouter = (
     garmin: string
     garminPush: string
     gravl: string
+    wahoo: string
     withings: string
     withingsNotify: string
   },
@@ -126,6 +127,8 @@ export const createAdminRouter = (
       dropboxAppSecret,
       withingsClientId,
       withingsClientSecret,
+      wahooClientId,
+      wahooClientSecret,
     ] = await Promise.all([
       centralDb.getSignupMode(),
       centralDb.getAdminCount(),
@@ -155,6 +158,8 @@ export const createAdminRouter = (
       centralDb.getServerSetting('dropbox_app_secret'),
       centralDb.getServerSetting('withings_client_id'),
       centralDb.getServerSetting('withings_client_secret'),
+      centralDb.getServerSetting('wahoo_client_id'),
+      centralDb.getServerSetting('wahoo_client_secret'),
     ])
     return {
       admin_count: adminCount,
@@ -205,6 +210,9 @@ export const createAdminRouter = (
       withings_client_secret_set: !!withingsClientSecret,
       withings_notify_url: redirectUris.withingsNotify,
       withings_redirect_uri: redirectUris.withings,
+      wahoo_client_id_set: !!wahooClientId,
+      wahoo_client_secret_set: !!wahooClientSecret,
+      wahoo_redirect_uri: redirectUris.wahoo,
     }
   }
 
@@ -232,6 +240,8 @@ export const createAdminRouter = (
         contact_reddit,
         dropbox_app_key,
         dropbox_app_secret,
+        wahoo_client_id,
+        wahoo_client_secret,
         garmin_client_id,
         garmin_client_secret,
         garmin_personal_key_enabled,
@@ -329,6 +339,12 @@ export const createAdminRouter = (
       }
       if (dropbox_app_secret !== undefined) {
         await centralDb.setServerSetting('dropbox_app_secret', dropbox_app_secret ?? '')
+      }
+      if (wahoo_client_id !== undefined) {
+        await centralDb.setServerSetting('wahoo_client_id', wahoo_client_id ?? '')
+      }
+      if (wahoo_client_secret !== undefined) {
+        await centralDb.setServerSetting('wahoo_client_secret', wahoo_client_secret ?? '')
       }
       if (gravl_client_id !== undefined) {
         await centralDb.setServerSetting('gravl_client_id', gravl_client_id ?? '')

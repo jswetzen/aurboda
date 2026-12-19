@@ -17,6 +17,7 @@ import type { ActivityNotifier } from '../services/deduction-queue.ts'
 import type { DropboxService } from '../services/dropbox.ts'
 import type { SourceEnrichQueue } from '../services/source-enrich-queue.ts'
 import type { StravaQueue } from '../services/strava-queue.ts'
+import type { WahooService } from '../services/wahoo.ts'
 import type { AnyMiddleware } from '../typed-router.ts'
 
 import {
@@ -78,6 +79,7 @@ interface SyncSetupDeps {
   onTrackWritten: TrackWrittenCallback
   reprocessGarminPushes: (user: string, since?: Date) => Promise<number>
   dropbox: DropboxService
+  wahoo: WahooService
 }
 
 export const mountSyncRouter = ({
@@ -97,6 +99,7 @@ export const mountSyncRouter = ({
   onTrackWritten,
   reprocessGarminPushes,
   dropbox,
+  wahoo,
 }: SyncSetupDeps): void => {
   const transformSyncStates = async (user: string, provider: string) => {
     const states = await getVisibleSyncStates(user, provider)
@@ -212,6 +215,9 @@ export const mountSyncRouter = ({
         startDropboxSync: (user) => dropbox.startSync(user),
         getDropboxSyncStates: (user) => transformSyncStates(user, 'dropbox'),
         resetDropboxSyncState: (user) => resetProviderSyncState(user, 'dropbox'),
+        startWahooSync: (user) => wahoo.startSync(user),
+        getWahooSyncStates: (user) => transformSyncStates(user, 'wahoo'),
+        resetWahooSyncState: (user) => resetProviderSyncState(user, 'wahoo'),
         onSourceArrivals: sourceEnrichQueue
           ? (user, arrivals) => void sourceEnrichQueue.enqueue(user, arrivals)
           : undefined,

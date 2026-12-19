@@ -93,6 +93,9 @@ import {
   type DropboxSyncResponse,
   type DropboxSyncStart,
   type DropboxSyncStatusResponse,
+  type WahooSyncResponse,
+  type WahooSyncStart,
+  type WahooSyncStatusResponse,
   type SyncWeatherBody,
   type WeatherSyncResponse,
   type WeatherSyncResult,
@@ -246,6 +249,10 @@ export interface SyncRouterDeps {
   startDropboxSync?: (user: string) => Promise<DropboxSyncStart>
   getDropboxSyncStates?: (user: string) => Promise<ProviderSyncStatus[]>
   resetDropboxSyncState?: (user: string) => Promise<void>
+  /** Absent when the Wahoo integration is not wired (tests). */
+  startWahooSync?: (user: string) => Promise<WahooSyncStart>
+  getWahooSyncStates?: (user: string) => Promise<ProviderSyncStatus[]>
+  resetWahooSyncState?: (user: string) => Promise<void>
   getActivityWatchSyncStates: (user: string) => Promise<ProviderSyncStatus[]>
   getSyncStatus: (user: string, provider: SyncStatusQuery['provider']) => Promise<SyncStatus>
   getPendingOutboundSync: (user: string, limit?: number) => Promise<PendingOutboundSyncResult>
@@ -1018,6 +1025,42 @@ export const createSyncRouter = (deps: SyncRouterDeps, authMiddleware: AnyMiddle
   router.delete<Record<string, never>, SyncResponse>('/dropbox/state', authMiddleware, async (req, res) => {
     try {
       await deps.resetDropboxSyncState?.(req.user!)
+      res.json({ success: true })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      res.status(500).json({ error: message, success: false })
+    }
+  })
+
+  router.post<Record<string, never>, WahooSyncResponse>('/wahoo', authMiddleware, async (req, res) => {
+    if (!deps.startWahooSync) {
+      return res.status(400).json({ error: 'Wahoo integration is not available', success: false })
+    }
+    try {
+      res.status(202).json({ status: await deps.startWahooSync(req.user!), success: true })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      res.status(500).json({ error: message, success: false })
+    }
+  })
+
+  router.get<Record<string, never>, WahooSyncStatusResponse>(
+    '/wahoo/status',
+    authMiddleware,
+    async (req, res) => {
+      try {
+        const states = deps.getWahooSyncStates ? await deps.getWahooSyncStates(req.user!) : []
+        res.json({ states, success: true })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error'
+        res.status(500).json({ error: message, success: false })
+      }
+    },
+  )
+
+  router.delete<Record<string, never>, SyncResponse>('/wahoo/state', authMiddleware, async (req, res) => {
+    try {
+      await deps.resetWahooSyncState?.(req.user!)
       res.json({ success: true })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error'

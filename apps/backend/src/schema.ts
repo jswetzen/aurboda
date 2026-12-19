@@ -187,6 +187,7 @@ export const tableCreationOrder = [
   'sync_state_history',
   'sync_state_auth_failed_at',
   'dropbox_folder',
+  'wahoo_workouts',
   'uploaded_icons',
   'custom_metrics',
   'custom_metrics_indexes',

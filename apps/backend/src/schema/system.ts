@@ -377,6 +377,16 @@ export const systemTables: Record<string, string> = {
     )
   `,
 
+  // Wahoo workouts a sync pass settled: imported, without a file (yet), or failed with its attempt count.
+  wahoo_workouts: `
+    CREATE TABLE IF NOT EXISTS wahoo_workouts (
+      workout_id  BIGINT PRIMARY KEY,
+      outcome     TEXT NOT NULL CHECK (outcome IN ('imported', 'no_file', 'failed')),
+      attempts    INT NOT NULL DEFAULT 0,
+      updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `,
+
   // The "productivity:" prefix can make a valid device name exceed the old VARCHAR(100).
   sync_state_device_names: `
     DO $$ BEGIN

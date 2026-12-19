@@ -15,6 +15,7 @@ import { dropboxRedirectUri } from '../integrations/dropbox/client.ts'
 import { garminOAuthRedirectUri } from '../integrations/garmin/oauth-client.ts'
 import { garminPushUrl } from '../integrations/garmin/push.ts'
 import { gravlRedirectUri } from '../integrations/gravl/client.ts'
+import { wahooRedirectUri } from '../integrations/wahoo/client.ts'
 import { withingsNotifyUrl, withingsRedirectUri } from '../integrations/withings/client.ts'
 import { createTokenBucketLimiter } from '../services/rate-limit.ts'
 import { createAdminRouter } from './admin-router.ts'
@@ -26,6 +27,7 @@ const redirectUris = {
   gravl: gravlRedirectUri('https://api.example.test/api'),
   withings: withingsRedirectUri('https://api.example.test/api'),
   withingsNotify: withingsNotifyUrl('https://api.example.test/api'),
+  wahoo: wahooRedirectUri('https://api.example.test/api'),
 }
 
 const centralDb = {
@@ -273,6 +275,32 @@ describe('admin settings', () => {
     expect(centralDb.setServerSetting).toHaveBeenCalledWith('dropbox_app_secret', 'fake-secret')
     await supertest(buildApp()).patch('/admin/settings').send({ dropbox_app_key: null })
     expect(centralDb.setServerSetting).toHaveBeenCalledWith('dropbox_app_key', '')
+  })
+
+  test('GET returns the Wahoo redirect URI and whether the client ID and secret are set', async () => {
+    vi.mocked(centralDb.getServerSetting).mockImplementation(async (key) =>
+      key === 'wahoo_client_secret' ? 'fake-wahoo-secret' : null,
+    )
+    try {
+      const res = await supertest(buildApp()).get('/admin/settings')
+      expect(res.body.wahoo_redirect_uri).toBe('https://api.example.test/api/auth/wahoocb')
+      expect(res.body.wahoo_client_id_set).toBe(false)
+      expect(res.body.wahoo_client_secret_set).toBe(true)
+      expect(JSON.stringify(res.body)).not.toContain('fake-wahoo-secret')
+    } finally {
+      vi.mocked(centralDb.getServerSetting).mockReset().mockResolvedValue(null)
+    }
+  })
+
+  test('PATCH stores the Wahoo client ID and secret and clears them with null', async () => {
+    vi.mocked(centralDb.setServerSetting).mockClear()
+    await supertest(buildApp())
+      .patch('/admin/settings')
+      .send({ wahoo_client_id: 'fake-id', wahoo_client_secret: 'fake-secret' })
+    expect(centralDb.setServerSetting).toHaveBeenCalledWith('wahoo_client_id', 'fake-id')
+    expect(centralDb.setServerSetting).toHaveBeenCalledWith('wahoo_client_secret', 'fake-secret')
+    await supertest(buildApp()).patch('/admin/settings').send({ wahoo_client_secret: null })
+    expect(centralDb.setServerSetting).toHaveBeenCalledWith('wahoo_client_secret', '')
   })
 
   test('GET returns the Garmin push URL with its secret path', async () => {

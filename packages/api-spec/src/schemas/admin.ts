@@ -219,6 +219,11 @@ export const adminSettingsResponseSchema = baseResponseSchema
     dropbox_redirect_uri: z.string().meta({
       description: 'Absolute OAuth redirect URI to register with the Dropbox app (derived from API_BASE_URL)',
     }),
+    wahoo_client_id_set: z.boolean().meta({ description: 'Whether a Wahoo client ID is configured' }),
+    wahoo_client_secret_set: z.boolean().meta({ description: 'Whether a Wahoo client secret is configured' }),
+    wahoo_redirect_uri: z.string().meta({
+      description: 'Absolute OAuth redirect URI to register with the Wahoo app (derived from API_BASE_URL)',
+    }),
     gravl_client_id_set: z.boolean().meta({ description: 'Whether a Gravl OAuth client ID is configured' }),
     gravl_client_secret_set: z
       .boolean()
@@ -378,6 +383,16 @@ export const updateAdminSettingsBodySchema = z
       .nullable()
       .optional()
       .meta({ description: 'Dropbox app secret (set to null to clear)' }),
+    wahoo_client_id: z
+      .string()
+      .nullable()
+      .optional()
+      .meta({ description: 'Wahoo client ID (set to null to clear)' }),
+    wahoo_client_secret: z
+      .string()
+      .nullable()
+      .optional()
+      .meta({ description: 'Wahoo client secret (set to null to clear)' }),
     gravl_client_id: z
       .string()
       .nullable()

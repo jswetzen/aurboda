@@ -120,6 +120,8 @@ export interface ServerSettings {
   grace_days: number
   dropbox_app_key: string
   dropbox_app_secret: string
+  wahoo_client_id: string
+  wahoo_client_secret: string
   gravl_client_id: string
   gravl_client_secret: string
   lastfm_api_key: string

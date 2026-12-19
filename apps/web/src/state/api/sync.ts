@@ -20,6 +20,8 @@ import type {
   HomeAssistantSyncStatusResponse,
   SetDropboxFolderBody,
   SyncWeatherBody,
+  WahooSyncResponse,
+  WahooSyncStatusResponse,
   WeatherSyncResponse,
   WeatherSyncStatusResponse,
   WithingsPushSubscribeResponse,
@@ -141,7 +143,7 @@ export const getGarminOAuthConnectUrl = async (): Promise<string> => {
   return response.data.url
 }
 
-export type OAuthProvider = 'dropbox' | 'garmin' | 'gravl' | 'oura' | 'strava' | 'withings'
+export type OAuthProvider = 'dropbox' | 'garmin' | 'gravl' | 'oura' | 'strava' | 'wahoo' | 'withings'
 
 const OAUTH_COMPLETE_PATHS: Record<OAuthProvider, string> = {
   dropbox: '/auth/dropbox/complete',
@@ -150,6 +152,7 @@ const OAUTH_COMPLETE_PATHS: Record<OAuthProvider, string> = {
   oura: '/auth/oura/complete',
   strava: '/auth/strava/complete',
   withings: '/auth/withings/complete',
+  wahoo: '/auth/wahoo/complete',
 }
 
 /** Finishes a sign-in the provider's callback handed to the page, as the signed-in user. */
@@ -406,6 +409,44 @@ export const updateDropboxFolder = async (folderPath: string): Promise<DropboxFo
   const { token } = auth.value
   const body: SetDropboxFolderBody = { folder_path: folderPath }
   const response = await axios.put<DropboxFolderResponse>(`${API_URL}/dropbox/folder`, body, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  return response.data
+}
+
+export const getWahooConnectUrl = async (): Promise<string> => {
+  const { token } = auth.value
+  const response = await axios.get<OAuthConnectUrlResponse>(`${API_URL}/auth/wahoo/connect`, {
+    headers: { Authorization: `Bearer ${token}` },
+    validateStatus: () => true,
+  })
+  if (!response.data.url) throw new Error(response.data.error ?? 'Wahoo sign-in is not available')
+  return response.data.url
+}
+
+export const disconnectWahoo = async (): Promise<AuthActionResponse> => {
+  const { token } = auth.value
+  const response = await axios.post<AuthActionResponse>(
+    `${API_URL}/auth/wahoo/disconnect`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
+  return response.data
+}
+
+export const syncWahoo = async (): Promise<WahooSyncResponse> => {
+  const { token } = auth.value
+  const response = await axios.post<WahooSyncResponse>(
+    `${API_URL}/sync/wahoo`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
+  return response.data
+}
+
+export const fetchWahooSyncStatus = async (): Promise<WahooSyncStatusResponse> => {
+  const { token } = auth.value
+  const response = await axios.get<WahooSyncStatusResponse>(`${API_URL}/sync/wahoo/status`, {
     headers: { Authorization: `Bearer ${token}` },
   })
   return response.data
