@@ -29,10 +29,11 @@ export const archiveImportSourceSchema = z
     'withings',
     'activity_files',
     'lastfm',
+    'zero',
   ])
   .meta({
     description:
-      'The service whose data export is imported; apple_health: the export of the Health app on an iPhone; oura: the JSON or CSV files of the Oura data export; withings: the CSV files of the Withings data export; activity_files: FIT, GPX and TCX files from any device or app; lastfm: the scrobbles CSV of a Last.fm history export (mainstream.ghan.nl or lastfm.ghan.nl)',
+      "The service whose data export is imported; apple_health: the export of the Health app on an iPhone; oura: the JSON or CSV files of the Oura data export; withings: the CSV files of the Withings data export; activity_files: FIT, GPX and TCX files from any device or app; lastfm: the scrobbles CSV of a Last.fm history export (mainstream.ghan.nl or lastfm.ghan.nl); zero: firestore.json of the Zero fasting app's data export",
     id: 'ArchiveImportSource',
   })
 

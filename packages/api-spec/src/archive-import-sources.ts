@@ -169,6 +169,22 @@ export const archiveImportSources: ArchiveImportSourceInfo[] = [
     split_xml_paths: [],
   },
   {
+    archive_name: 'Zero data export',
+    how_to_export: [
+      'Ask Zero for your data: in the app, contact support or use the privacy or data request option.',
+      'Zero emails you a link to a ZIP file. Download it.',
+      'Choose the ZIP file here, unopened. It is read in your browser: only firestore.json, which holds your fasts, is sent.',
+    ],
+    id: 'zero',
+    index_paths: [],
+    item_paths: [`${NOT_MAC_METADATA}(?:.*/)?firestore\\.json$`],
+    name: 'Zero',
+    nested_zip_paths: [],
+    split_csv_paths: [],
+    split_json_paths: [],
+    split_xml_paths: [],
+  },
+  {
     archive_name: 'FIT, GPX or TCX files',
     how_to_export: [
       'Get the activity files from the device or app: FIT, GPX or TCX, gzipped (.fit.gz, .gpx.gz, .tcx.gz) or not. Suunto, Coros, Wahoo, Zwift and bike computers write them, and most apps export them per activity.',

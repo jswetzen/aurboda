@@ -245,6 +245,34 @@ describe('classifyArchivePath (withings)', () => {
   })
 })
 
+describe('classifyArchivePath (zero)', () => {
+  const zero = archiveImportSourceInfo('zero')
+
+  it('has no index, and reads firestore.json wherever it is', () => {
+    assert.deepEqual(zero.index_paths, [])
+    for (const path of [
+      'firestore.json',
+      'data/zero-fasting-data_0000/firestore.json',
+      'zero/data/zero-fasting-data_0000/FIRESTORE.JSON',
+    ]) {
+      assert.equal(classifyArchivePath(zero, path), 'item', path)
+    }
+  })
+
+  it('ignores the other files and what macOS adds', () => {
+    for (const path of [
+      'data/zero-fasting-data_0000/biodata.json',
+      'data/zero-fasting-data_0000/amplitude.json',
+      'data/zero-fasting-data_0000/zero-api.json',
+      'data/zero-fasting-data_0000/my-firestore.json',
+      '__MACOSX/data/zero-fasting-data_0000/firestore.json',
+      'data/zero-fasting-data_0000/._firestore.json',
+    ]) {
+      assert.equal(classifyArchivePath(zero, path), null, path)
+    }
+  })
+})
+
 describe('classifyArchivePath (apple health)', () => {
   const apple = archiveImportSourceInfo('apple_health')
 

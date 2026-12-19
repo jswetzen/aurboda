@@ -11,8 +11,8 @@ Sources so far: [Strava](#strava), [Garmin Connect](#garmin-connect), [Google](#
 Google Health, from Google Takeout), [Polar Flow](#polar-flow), [Apple Health](#apple-health) (the Health
 app's export of iPhone and Apple Watch history), [Oura](#oura), [Withings](#withings),
 [activity files](#activity-files) (FIT, GPX and TCX files from any device or app, also straight from a
-[Dropbox](./dropbox.md) folder), and [Last.fm](#lastfm) (a CSV
-export of the whole scrobble history). Each source is one entry in `archiveImportSources`
+[Dropbox](./dropbox.md) folder), [Last.fm](#lastfm) (a CSV
+export of the whole scrobble history), and [Zero](#zero) (the fasting app's data export). Each source is one entry in `archiveImportSources`
 (`packages/api-spec/src/archive-import-sources.ts`) and one adapter in
 `apps/backend/src/services/archive-imports/`.
 
@@ -975,6 +975,45 @@ the [deduction rules](./features/deduction-rules.md) run over the span of the pl
 
 Last.fm may have corrected a name (an artist's spelling, say) since a play was pulled; the export holds the
 corrected one, so such a play is then kept twice, as it is between a pull and a push.
+
+## Zero
+
+The fasts logged in the [Zero](https://zerolongevity.com/) fasting app, with their exact start and end.
+
+### Getting the export
+
+1. Ask Zero for your data: in the app, contact support or use the privacy or data request option.
+2. Zero emails you a link to a ZIP file, `zero.zip`. Download it.
+3. In Aurboda, open **Data sources → Import → Zero** and choose the ZIP file, unopened.
+
+### What is read
+
+Only `firestore.json`, in `data/zero-fasting-data_<id>/` (matched by name at any depth; what macOS adds to a ZIP is
+left out). It is one JSON array of records of many kinds with no type field. A **fast** is a record with a
+`startTimeZone`, or with both a `goal` and `isEnded`; meal windows, mood check-ins, badges, challenges, settings and
+billing events are left alone. Of a fast, the import reads `id`, `start`, `endWithSeconds` (or `end`, rounded to
+the minute, on records that lack it), `isEnded` and `goal.hours`.
+
+### What is imported
+
+Each ended fast becomes a `fasting` activity, source `zero`, `external_id: zero-fast-<id>`, titled Fasting, from
+`start` to `endWithSeconds` to the second. Its `data` holds `kind`, `extended` for a fast over 24 hours and
+`intermittent` otherwise, and `goal_hours`, the goal in whole hours, when the fast has one. The `fasting` type is
+landed from the catalogue if the user does not have it yet.
+
+A fast Aurboda has already (this import's, or a fasting of any source starting and ending within a minute of it) is
+counted as already there; one deleted here stays deleted. So a newer export can be imported again. The fast still
+running when the export was made (`isEnded` false), a fast without a readable start and end, and one ending before it
+starts are left out and counted in the message: `<n> fasts imported, <m> already in Aurboda; <k> ongoing fasts left
+out`. A fast listed twice is stored once.
+
+There is no index: the file is one item, keyed on its path. A file that is not a JSON array is skipped (`No fasts:
+this is not Zero's firestore.json`), and one that is not JSON fails.
+
+### Not imported
+
+Notes, locations, goal names (which may be typed by hand), moods and mood check-ins, meal windows, and the weights
+and activity in `biodata.json`. Nor the fasting zones and phases the app shows. The timezones of a fast are not kept: activities are stored in UTC.
 
 ## REST API and MCP
 
