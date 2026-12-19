@@ -22,6 +22,9 @@ import type {
   SyncWeatherBody,
   WeatherSyncResponse,
   WeatherSyncStatusResponse,
+  WithingsPushSubscribeResponse,
+  WithingsSyncResponse,
+  WithingsSyncStatusResponse,
 } from '@aurboda/api-spec'
 
 import axios from 'axios'
@@ -138,7 +141,7 @@ export const getGarminOAuthConnectUrl = async (): Promise<string> => {
   return response.data.url
 }
 
-export type OAuthProvider = 'dropbox' | 'garmin' | 'gravl' | 'oura' | 'strava'
+export type OAuthProvider = 'dropbox' | 'garmin' | 'gravl' | 'oura' | 'strava' | 'withings'
 
 const OAUTH_COMPLETE_PATHS: Record<OAuthProvider, string> = {
   dropbox: '/auth/dropbox/complete',
@@ -146,6 +149,7 @@ const OAUTH_COMPLETE_PATHS: Record<OAuthProvider, string> = {
   gravl: '/auth/gravl/complete',
   oura: '/auth/oura/complete',
   strava: '/auth/strava/complete',
+  withings: '/auth/withings/complete',
 }
 
 /** Finishes a sign-in the provider's callback handed to the page, as the signed-in user. */
@@ -258,6 +262,53 @@ export const syncGravl = async (fullResync?: boolean): Promise<GravlSyncResponse
 export const fetchGravlSyncStatus = async (): Promise<GravlSyncStatusResponse> => {
   const { token } = auth.value
   const response = await axios.get<GravlSyncStatusResponse>(`${API_URL}/sync/gravl/status`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  return response.data
+}
+
+export const getWithingsConnectUrl = async (): Promise<string> => {
+  const { token } = auth.value
+  const response = await axios.get<OAuthConnectUrlResponse>(`${API_URL}/auth/withings/connect`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!response.data.url) throw new Error(response.data.error ?? 'Withings sign-in is not available')
+  return response.data.url
+}
+
+export const disconnectWithings = async (): Promise<AuthActionResponse> => {
+  const { token } = auth.value
+  const response = await axios.post<AuthActionResponse>(
+    `${API_URL}/auth/withings/disconnect`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
+  return response.data
+}
+
+export const subscribeWithingsPush = async (): Promise<WithingsPushSubscribeResponse> => {
+  const { token } = auth.value
+  const response = await axios.post<WithingsPushSubscribeResponse>(
+    `${API_URL}/auth/withings/subscribe`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
+  return response.data
+}
+
+export const syncWithings = async (fullResync?: boolean): Promise<WithingsSyncResponse> => {
+  const { token } = auth.value
+  const response = await axios.post<WithingsSyncResponse>(
+    `${API_URL}/sync/withings`,
+    { full_resync: fullResync },
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
+  return response.data
+}
+
+export const fetchWithingsSyncStatus = async (): Promise<WithingsSyncStatusResponse> => {
+  const { token } = auth.value
+  const response = await axios.get<WithingsSyncStatusResponse>(`${API_URL}/sync/withings/status`, {
     headers: { Authorization: `Bearer ${token}` },
   })
   return response.data

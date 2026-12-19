@@ -77,7 +77,14 @@ export const createAdminRouter = (
   adminUsers: AdminUsers,
   invitationAuth: InvitationAuth,
   webHost: string,
-  redirectUris: { dropbox: string; garmin: string; garminPush: string; gravl: string },
+  redirectUris: {
+    dropbox: string
+    garmin: string
+    garminPush: string
+    gravl: string
+    withings: string
+    withingsNotify: string
+  },
   userExists: (username: string) => Promise<boolean>,
   ouraWebhookManager?: OuraWebhookManager | null,
   deleteAccount?: AccountDeleter,
@@ -117,6 +124,8 @@ export const createAdminRouter = (
       smtp,
       dropboxAppKey,
       dropboxAppSecret,
+      withingsClientId,
+      withingsClientSecret,
     ] = await Promise.all([
       centralDb.getSignupMode(),
       centralDb.getAdminCount(),
@@ -144,6 +153,8 @@ export const createAdminRouter = (
       readSmtpSettings(centralDb),
       centralDb.getServerSetting('dropbox_app_key'),
       centralDb.getServerSetting('dropbox_app_secret'),
+      centralDb.getServerSetting('withings_client_id'),
+      centralDb.getServerSetting('withings_client_secret'),
     ])
     return {
       admin_count: adminCount,
@@ -190,6 +201,10 @@ export const createAdminRouter = (
       success: true,
       tag_actor_host: tagActorHost,
       trial_days: billing.trial_days,
+      withings_client_id_set: !!withingsClientId,
+      withings_client_secret_set: !!withingsClientSecret,
+      withings_notify_url: redirectUris.withingsNotify,
+      withings_redirect_uri: redirectUris.withings,
     }
   }
 
@@ -244,6 +259,8 @@ export const createAdminRouter = (
         strava_client_secret,
         tag_actor_host,
         trial_days,
+        withings_client_id,
+        withings_client_secret,
       } = req.body
       const legacyFeed =
         blog_username === undefined
@@ -318,6 +335,12 @@ export const createAdminRouter = (
       }
       if (gravl_client_secret !== undefined) {
         await centralDb.setServerSetting('gravl_client_secret', gravl_client_secret ?? '')
+      }
+      if (withings_client_id !== undefined) {
+        await centralDb.setServerSetting('withings_client_id', withings_client_id ?? '')
+      }
+      if (withings_client_secret !== undefined) {
+        await centralDb.setServerSetting('withings_client_secret', withings_client_secret ?? '')
       }
       if (tag_actor_host !== undefined) {
         await centralDb.setServerSetting('tag_actor_host', tag_actor_host)
