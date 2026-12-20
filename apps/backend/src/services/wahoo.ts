@@ -13,6 +13,10 @@ export interface WahooServiceDeps {
   runPass: (user: string) => Promise<WahooSyncResult>
   /** `resetProviderSyncState(user, 'wahoo')`: forgets the sync state, keeps the settled workouts. */
   resetSyncState: (user: string) => Promise<void>
+  /** Forgets how far the history listing got, so a reconnected account is walked from the start. */
+  deleteHistory: (user: string) => Promise<void>
+  /** Drops the Wahoo user mapping, so webhook events for that account no longer reach the user. */
+  deleteUserMapping: (user: string) => Promise<unknown>
   /** The sync states as the status routes show them, a stale `syncing` already read as idle. */
   getVisibleSyncStates: (user: string, provider: string) => Promise<SyncState[]>
 }
@@ -51,7 +55,9 @@ export const createWahooService = (deps: WahooServiceDeps) => {
 
     async disconnect(user: string): Promise<void> {
       await deps.client.disconnect(user)
+      await deps.deleteUserMapping(user)
       await deps.resetSyncState(user)
+      await deps.deleteHistory(user)
     },
   }
 }

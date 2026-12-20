@@ -1,16 +1,17 @@
 /**
- * One pass over the user's Wahoo workouts: list them newest first until a page holds nothing left to
- * do (on the first pass, the whole history), then, oldest first, fetch each workout's summary and
- * send its FIT file through an archive import of the source `activity_files`, one run per pass, so
- * it lands exactly as a manual upload. Each workout's outcome is kept in `wahoo_workouts`.
+ * One pass over the user's Wahoo workouts, newest first: each page's workouts that still need work
+ * have their FIT file sent through an archive import of the source `activity_files`, one run per
+ * pass, so they land exactly as a manual upload. Each workout's outcome is kept in `wahoo_workouts`.
  *
- * Wahoo's rate limit is per app, shared by every user of the server. The pass stops when it runs low
- * and stores when to go on. Settling the oldest workouts first keeps the unsettled ones the newest,
- * so the next pass finds them all before it reaches a settled page.
+ * The walk from page 1 stops at the first page where every workout is settled. Until the whole list
+ * has been walked once, the pass then goes on from the page stored in `wahoo_history`. Wahoo's rate
+ * limit is per app, shared by every user of the server: the pass stops when it runs low, keeps what it
+ * settled and the page it stopped on, and the next pass goes on from there. New workouts only push
+ * older ones to later pages, so going on from a stored page may see a workout again but never skips one.
  */
 import { addDays, isAfter } from 'date-fns'
 
-import type { SyncState, WahooWorkoutOutcome, WahooWorkoutRecord } from '../../db/index.ts'
+import type { SyncState, WahooHistory, WahooWorkoutOutcome, WahooWorkoutRecord } from '../../db/index.ts'
 import type { ServerSideActivityFileImports } from '../../services/archive-imports/server-side.ts'
 import type { auditInfo, auditWarn } from '../../services/audit-log.ts'
 import type { WahooAnswer, WahooClient, WahooRateLimit, WahooWorkout, WahooWorkoutPage } from './client.ts'
@@ -28,11 +29,19 @@ const RATE_LIMIT_RESERVE = 2
 const SYNCING_HEARTBEAT_WORKOUTS = 10
 
 export interface WahooSyncDeps {
-  client: Pick<WahooClient, 'downloadFile' | 'getAccessToken' | 'getWorkout' | 'isConnected' | 'listWorkouts'>
+  client: Pick<
+    WahooClient,
+    'downloadFile' | 'getAccessToken' | 'getUser' | 'getWorkout' | 'isConnected' | 'listWorkouts'
+  >
   getSyncState: (user: string) => Promise<SyncState | null>
   upsertSyncState: (user: string, state: SyncState) => Promise<void>
   getWorkouts: (user: string, workoutIds: number[]) => Promise<Map<number, WahooWorkoutRecord>>
   setWorkoutOutcome: (user: string, workoutId: number, outcome: WahooWorkoutOutcome) => Promise<void>
+  getHistory: (user: string) => Promise<WahooHistory>
+  setHistory: (user: string, history: WahooHistory) => Promise<void>
+  /** The Wahoo user id webhook events are matched by, or null when the user has no mapping yet. */
+  getMappedWahooUserId: (user: string) => Promise<string | null>
+  saveWahooUserMapping: (wahooUserId: string, user: string) => Promise<void>
   imports: ServerSideActivityFileImports
   auditInfo: typeof auditInfo
   auditWarn: typeof auditWarn
@@ -87,15 +96,20 @@ const syncState = (status: SyncState['status'], extra: Partial<SyncState> = {}):
 
 const RATE_LIMITED = Symbol('rate limited')
 
-interface Pass {
+/** What importing one workout's file needs; a pass and a webhook event each bring their own run. */
+interface FileImport {
   user: string
+  deps: { client: Pick<WahooClient, 'downloadFile'>; imports: ServerSideActivityFileImports }
+  runId: string | null
+}
+
+interface Pass extends FileImport {
   deps: WahooSyncDeps
   token: string
   now: Date
   counts: Omit<WahooSyncResult, 'error' | 'retry_after' | 'status'>
   /** Set once Wahoo's rate limit runs low or answers 429: the pass stops and goes on after it. */
   holdUntil: Date | null
-  runId: string | null
 }
 
 const watchRateLimit = (pass: Pass, rateLimit: WahooRateLimit) => {
@@ -130,38 +144,15 @@ const isLastPage = (answer: WahooWorkoutPage, page: number): boolean =>
   answer.workouts.length < WAHOO_PAGE_SIZE ||
   (answer.total !== undefined && page * WAHOO_PAGE_SIZE >= answer.total)
 
-/**
- * The workouts that need work, newest first, or null when the rate limit cut the listing short:
- * settling the newer ones then would hide the older ones still unseen from the next pass.
- */
-const listDueWorkouts = async (pass: Pass): Promise<WahooWorkout[] | null> => {
-  const { deps, user } = pass
-  const due: WahooWorkout[] = []
-  for (let page = 1; !pass.holdUntil; page++) {
-    const answer = await call(pass, () => deps.client.listWorkouts(pass.token, page, WAHOO_PAGE_SIZE))
-    if (answer === RATE_LIMITED) return null
-    const workouts = answer.workouts ?? []
-    const settled = await deps.getWorkouts(
-      user,
-      workouts.map((workout) => workout.id),
-    )
-    const pageDue = workouts.filter((workout) => workoutNeedsWork(settled.get(workout.id), pass.now))
-    due.push(...pageDue)
-    if (pageDue.length === 0 || isLastPage({ ...answer, workouts }, page)) return due
-    await deps.upsertSyncState(user, syncState('syncing'))
-  }
-  return null
-}
-
 const importFile = async (
-  pass: Pass,
+  job: FileImport,
   workoutId: number,
   path: string,
   url: string,
 ): Promise<WahooWorkoutOutcome> => {
-  const { deps, user } = pass
-  pass.runId ??= await deps.imports.start(user)
-  const runId = pass.runId
+  const { deps, user } = job
+  job.runId ??= await deps.imports.start(user)
+  const runId = job.runId
   let bytes: Uint8Array
   try {
     bytes = await deps.client.downloadFile(url, MAX_ACTIVITY_FILE_BYTES)
@@ -193,12 +184,79 @@ const importWorkout = async (pass: Pass, workout: WahooWorkout): Promise<'done' 
   return 'done'
 }
 
-const importOldestFirst = async (pass: Pass, due: WahooWorkout[]): Promise<void> => {
+const heartbeat = (pass: Pass) => pass.deps.upsertSyncState(pass.user, syncState('syncing'))
+
+/** RATE_LIMITED: the rate limit stopped the pass before the page was fully handled. */
+type PageOutcome = typeof RATE_LIMITED | { due: number; last: boolean }
+
+/** Lists one page and imports its workouts that need work, oldest first. */
+const handlePage = async (pass: Pass, page: number): Promise<PageOutcome> => {
+  const { deps, user } = pass
+  if (pass.holdUntil) return RATE_LIMITED
+  const answer = await call(pass, () => deps.client.listWorkouts(pass.token, page, WAHOO_PAGE_SIZE))
+  if (answer === RATE_LIMITED) return RATE_LIMITED
+  const workouts = answer.workouts ?? []
+  const settled = await deps.getWorkouts(
+    user,
+    workouts.map((workout) => workout.id),
+  )
+  const due = workouts.filter((workout) => workoutNeedsWork(settled.get(workout.id), pass.now))
+  pass.counts.workouts_found += due.length
   for (const [index, workout] of [...due].reverse().entries()) {
-    if (pass.holdUntil || (await importWorkout(pass, workout)) === RATE_LIMITED) return
-    if ((index + 1) % SYNCING_HEARTBEAT_WORKOUTS === 0) {
-      await pass.deps.upsertSyncState(pass.user, syncState('syncing'))
-    }
+    if (pass.holdUntil || (await importWorkout(pass, workout)) === RATE_LIMITED) return RATE_LIMITED
+    if ((index + 1) % SYNCING_HEARTBEAT_WORKOUTS === 0) await heartbeat(pass)
+  }
+  return { due: due.length, last: isLastPage({ ...answer, workouts }, page) }
+}
+
+/**
+ * The walk from page 1 to the first settled page, then, while the history is not complete, on from the
+ * stored page to the end. A stop on the rate limit past page 1 stores the page it stopped on, even
+ * when the history had been complete: the pages before it are settled now and would hide the
+ * workouts left on and after it. A stop on page 1 leaves its unsettled workouts first in the list,
+ * where the next walk finds them.
+ */
+const walk = async (pass: Pass): Promise<void> => {
+  const { deps, user } = pass
+  const history = await deps.getHistory(user)
+  const stopAt = (page: number) => deps.setHistory(user, { complete: false, next_page: page })
+
+  let page = 1
+  for (; ; page++) {
+    const outcome = await handlePage(pass, page)
+    if (outcome === RATE_LIMITED) return page > 1 ? stopAt(page) : undefined
+    if (outcome.last) return deps.setHistory(user, { complete: true, next_page: page + 1 })
+    if (outcome.due === 0) break
+    await heartbeat(pass)
+  }
+  if (history.complete) return
+
+  for (page = Math.max(history.next_page, page + 1); ; page++) {
+    const outcome = await handlePage(pass, page)
+    if (outcome === RATE_LIMITED) return stopAt(page)
+    if (outcome.last) return deps.setHistory(user, { complete: true, next_page: page + 1 })
+    await deps.setHistory(user, { complete: false, next_page: page + 1 })
+    await heartbeat(pass)
+  }
+}
+
+/** Users connected before webhooks have no mapping: one `/v1/user` call fills it in, best effort. */
+const fillInUserMapping = async (pass: Pass): Promise<void> => {
+  const { deps, user } = pass
+  try {
+    if (await deps.getMappedWahooUserId(user)) return
+    const wahooUser = await call(pass, () => deps.client.getUser(pass.token))
+    if (wahooUser === RATE_LIMITED) return
+    await deps.saveWahooUserMapping(String(wahooUser.id), user)
+  } catch (error) {
+    await deps.auditWarn(
+      user,
+      'sync',
+      'The Wahoo user could not be looked up; webhook events will not find it',
+      {
+        error: errorText(error),
+      },
+    )
   }
 }
 
@@ -247,13 +305,48 @@ export const syncWahooWorkouts = async (user: string, deps: WahooSyncDeps): Prom
   const pass: Pass = { counts, deps, holdUntil: null, now, runId: null, token: '', user }
   try {
     pass.token = await deps.client.getAccessToken(user)
-    const due = await listDueWorkouts(pass)
-    if (due) {
-      counts.workouts_found = due.length
-      await importOldestFirst(pass, due)
-    }
+    await fillInUserMapping(pass)
+    await walk(pass)
     return await finishPass(pass)
   } catch (error) {
     return failPass(pass, error)
+  }
+}
+
+export interface WahooWebhookImportDeps {
+  client: Pick<WahooClient, 'downloadFile'>
+  imports: ServerSideActivityFileImports
+  getWorkouts: WahooSyncDeps['getWorkouts']
+  setWorkoutOutcome: WahooSyncDeps['setWorkoutOutcome']
+}
+
+export type WahooWebhookImportOutcome = WahooWorkoutOutcome | 'already_imported'
+
+/**
+ * Imports the workout a webhook event announced, in a run of its own. The event carries the file's CDN
+ * link, so no Wahoo API call is spent. Without a link the workout is settled `no_file`, which the
+ * scheduled pass tries again.
+ */
+export const importWahooWebhookWorkout = async (
+  user: string,
+  workout: { id: number; fileUrl?: string | null },
+  deps: WahooWebhookImportDeps,
+): Promise<WahooWebhookImportOutcome> => {
+  if ((await deps.getWorkouts(user, [workout.id])).get(workout.id)?.outcome === 'imported') {
+    return 'already_imported'
+  }
+  if (!workout.fileUrl) {
+    await deps.setWorkoutOutcome(user, workout.id, 'no_file')
+    return 'no_file'
+  }
+  const job: FileImport = { deps, runId: null, user }
+  try {
+    const outcome = await importFile(job, workout.id, wahooImportPath({ id: workout.id }), workout.fileUrl)
+    await deps.setWorkoutOutcome(user, workout.id, outcome)
+    if (job.runId) await deps.imports.complete(user, job.runId)
+    return outcome
+  } catch (error) {
+    if (job.runId) await deps.imports.complete(user, job.runId).catch(() => undefined)
+    throw error
   }
 }

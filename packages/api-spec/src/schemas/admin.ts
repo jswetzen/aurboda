@@ -224,6 +224,13 @@ export const adminSettingsResponseSchema = baseResponseSchema
     wahoo_redirect_uri: z.string().meta({
       description: 'Absolute OAuth redirect URI to register with the Wahoo app (derived from API_BASE_URL)',
     }),
+    wahoo_webhook_token_set: z.boolean().meta({
+      description: 'Whether a Wahoo webhook token is configured; without one, webhook events are refused',
+    }),
+    wahoo_webhook_url: z.string().meta({
+      description:
+        'Absolute URL to register as the webhook URL of the Wahoo app (derived from API_BASE_URL); Wahoo must reach it over HTTPS',
+    }),
     gravl_client_id_set: z.boolean().meta({ description: 'Whether a Gravl OAuth client ID is configured' }),
     gravl_client_secret_set: z
       .boolean()
@@ -393,6 +400,10 @@ export const updateAdminSettingsBodySchema = z
       .nullable()
       .optional()
       .meta({ description: 'Wahoo client secret (set to null to clear)' }),
+    wahoo_webhook_token: z.string().nullable().optional().meta({
+      description:
+        'The webhook token entered in the Wahoo app settings, which Wahoo sends with every event (set to null to clear)',
+    }),
     gravl_client_id: z
       .string()
       .nullable()

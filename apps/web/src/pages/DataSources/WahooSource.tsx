@@ -1,4 +1,4 @@
-import type { ProviderSyncStatus } from '@aurboda/api-spec'
+import type { WahooSyncStatusResponse } from '@aurboda/api-spec'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'preact/hooks'
@@ -25,7 +25,7 @@ import {
 import { invalidateSourceQueries } from './sourceQueries'
 import './style.css'
 import { refetchWhileSyncing } from './syncPolling'
-import { wahooHoldUntil, wahooSyncStartText } from './wahoo'
+import { wahooHistoryText, wahooHoldUntil, wahooSyncStartText } from './wahoo'
 
 const DATA_TYPES: DataTypeItem[] = [
   { label: 'Workouts recorded with Wahoo devices and apps, from their FIT files' },
@@ -116,15 +116,17 @@ function WahooConnection({
 }
 
 function WahooSyncSection({
-  syncStates,
+  syncStatus,
   syncStatusLoading,
 }: {
-  syncStates: ProviderSyncStatus[] | undefined
+  syncStatus: WahooSyncStatusResponse | undefined
   syncStatusLoading: boolean
 }) {
   const queryClient = useQueryClient()
   const [message, setMessage] = useState<string | null>(null)
+  const syncStates = syncStatus?.states
   const holdUntil = wahooHoldUntil(syncStates, new Date())
+  const historyText = wahooHistoryText(syncStatus?.history_complete, syncStatus?.history_next_page)
 
   const handleSyncNow = useCallback(async () => {
     setMessage(null)
@@ -137,6 +139,7 @@ function WahooSyncSection({
     <section class="settings-section">
       <SyncStatusBar states={syncStates} isLoading={syncStatusLoading} onSyncNow={handleSyncNow} />
       {message && <p class="garmin-sync-message">{message}</p>}
+      {historyText && <p class="field-description">{historyText}</p>}
       {holdUntil && (
         <p class="field-description">
           Wahoo's rate limit was reached; the next sync goes on after {holdUntil.toLocaleTimeString()}.
@@ -212,7 +215,7 @@ export function WahooSource() {
         </div>
 
         {isConnected && (
-          <WahooSyncSection syncStates={syncStatusData?.states} syncStatusLoading={syncStatusLoading} />
+          <WahooSyncSection syncStatus={syncStatusData} syncStatusLoading={syncStatusLoading} />
         )}
 
         {isLoading ? (

@@ -26,7 +26,11 @@ const jsonResponse = (body: unknown, status = 200, headers: Record<string, strin
 
 const setup = (
   answers: ((call: Call) => globalThis.Response)[],
-  { grant = null as OAuthToken | null, credentials = CREDENTIALS as typeof CREDENTIALS | null } = {},
+  {
+    grant = null as OAuthToken | null,
+    credentials = CREDENTIALS as typeof CREDENTIALS | null,
+    onUserAuthenticated = undefined as WahooClientDeps['onUserAuthenticated'],
+  } = {},
 ) => {
   const calls: Call[] = []
   const queue = [...answers]
@@ -45,6 +49,7 @@ const setup = (
     getOAuthToken: vi.fn(async () => grant),
     markOAuthTokenRefused: vi.fn(async () => {}),
     now: () => NOW,
+    onUserAuthenticated,
     upsertOAuthToken: vi.fn(async () => {}),
   }
   const client = wahooClient(async () => credentials, 'https://api.example.org', deps)
@@ -199,6 +204,51 @@ describe('complete', () => {
     expect(deps.upsertOAuthToken).not.toHaveBeenCalled()
   })
 
+  const tokenAnswer = () => jsonResponse({ access_token: 'a', expires_in: 7200, refresh_token: 'r' })
+
+  test('maps the Wahoo user to the account after storing the grant', async () => {
+    const onUserAuthenticated = vi.fn(async () => {})
+    const { calls, client, deps } = setup([tokenAnswer, () => jsonResponse({ first: 'A', id: 60462 })], {
+      onUserAuthenticated,
+    })
+    expect(await client.complete('alice', 'c', state)).toEqual({ ok: true })
+    expect(calls[1].url).toBe('https://api.wahooligan.com/v1/user')
+    expect((calls[1].init.headers as Record<string, string>).Authorization).toBe('Bearer a')
+    expect(onUserAuthenticated).toHaveBeenCalledWith('60462', 'alice')
+    expect(vi.mocked(deps.upsertOAuthToken).mock.invocationCallOrder[0]).toBeLessThan(
+      onUserAuthenticated.mock.invocationCallOrder[0],
+    )
+  })
+
+  test('a user lookup that fails stores no grant and revokes the token', async () => {
+    const onUserAuthenticated = vi.fn(async () => {})
+    const { calls, client, deps } = setup(
+      [tokenAnswer, () => jsonResponse({ error: 'boom' }, 500), () => new Response(null, { status: 204 })],
+      { onUserAuthenticated },
+    )
+    expect(await client.complete('alice', 'c', state)).toEqual({ ok: false, reason: 'auth_failed' })
+    expect(deps.upsertOAuthToken).not.toHaveBeenCalled()
+    expect(onUserAuthenticated).not.toHaveBeenCalled()
+    expect(calls[2].url).toBe('https://api.wahooligan.com/v1/permissions')
+    expect(calls[2].init.method).toBe('DELETE')
+    expect(deps.deleteOAuthToken).not.toHaveBeenCalled()
+  })
+
+  test('a mapping that cannot be stored revokes the token and deletes the stored grant', async () => {
+    const onUserAuthenticated = vi.fn(async () => {
+      throw new Error('central db down')
+    })
+    const { calls, client, deps } = setup(
+      [tokenAnswer, () => jsonResponse({ id: 1 }), () => jsonResponse({ error: 'gone' }, 500)],
+      { onUserAuthenticated },
+    )
+    expect(await client.complete('alice', 'c', state)).toEqual({ ok: false, reason: 'auth_failed' })
+    expect(calls[2].init.method).toBe('DELETE')
+    expect(deps.deleteOAuthToken).toHaveBeenCalledWith('alice', 'wahoo')
+    expect(deps.clearSyncAuthFailures).not.toHaveBeenCalled()
+    expect(deps.auditWarn).toHaveBeenCalledTimes(2)
+  })
+
   test('answers auth_failed when Wahoo turns the code down, without leaking the secret', async () => {
     const { client, deps } = setup([() => jsonResponse({ error: 'invalid_grant client-secret' }, 400)])
     expect(await client.complete('alice', 'c', state)).toEqual({ ok: false, reason: 'auth_failed' })
@@ -287,6 +337,12 @@ describe('workout calls', () => {
     const { calls, client } = setup([() => jsonResponse(workout, 200, limits)])
     expect((await client.getWorkout('tok', 7)).body).toEqual(workout)
     expect(calls[0].url).toBe('https://api.wahooligan.com/v1/workouts/7')
+  })
+
+  test('getUser answers the user the token belongs to', async () => {
+    const { calls, client } = setup([() => jsonResponse({ id: 60462 }, 200, limits)])
+    expect((await client.getUser('tok')).body).toEqual({ id: 60462 })
+    expect(calls[0].url).toBe('https://api.wahooligan.com/v1/user')
   })
 
   test('a 429 is a WahooApiError that carries the rate limit', async () => {

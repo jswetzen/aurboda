@@ -14,3 +14,15 @@ export const wahooHoldUntil = (states: ProviderSyncStatus[] | undefined, now: Da
     .filter((until): until is Date => until !== null && until.getTime() > now.getTime())
   return holds.length === 0 ? null : new Date(Math.max(...holds.map((until) => until.getTime())))
 }
+
+/** The line about the history still being listed, or null once the whole history has been listed. */
+export const wahooHistoryText = (
+  complete: boolean | undefined,
+  nextPage: number | undefined,
+): string | null => {
+  if (complete !== false) return null
+  const pages = Math.max(0, (nextPage ?? 1) - 1)
+  return pages === 0
+    ? 'History: not listed yet; the next syncs go through it.'
+    : `History: ${pages} ${pages === 1 ? 'page' : 'pages'} imported, continuing.`
+}

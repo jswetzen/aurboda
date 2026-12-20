@@ -20,6 +20,13 @@ export type WahooSyncResponse = z.infer<typeof wahooSyncResponseSchema>
 export const wahooSyncStatusResponseSchema = baseResponseSchema
   .extend({
     states: z.array(providerSyncStatusSchema).optional().meta({ description: 'Wahoo sync states' }),
+    history_complete: z.boolean().optional().meta({
+      description:
+        'Whether the whole Wahoo workout history has been listed once; until then each sync goes on from history_next_page',
+    }),
+    history_next_page: z.number().int().optional().meta({
+      description: 'The page of the workout list (30 workouts each, newest first) the next sync goes on from',
+    }),
   })
   .meta({ id: 'WahooSyncStatusResponse' })
 

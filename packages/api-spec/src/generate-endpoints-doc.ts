@@ -178,7 +178,7 @@ const AUDIENCE_INFO: Readonly<Record<Audience, { breaks: string; title: string; 
   },
   webhook: {
     breaks:
-      "Blocking it refuses the data Garmin, Oura and Strava push and OwnTracks' location updates; the syncs that pull keep working.",
+      "Blocking it refuses the data Garmin, Oura, Strava, Wahoo and Withings push and OwnTracks' location updates; the syncs that pull keep working.",
     title: 'Webhooks',
     who: 'Data providers and devices pushing data',
   },

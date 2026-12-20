@@ -57,6 +57,10 @@ export interface WahooWorkout {
   workout_summary?: { file?: { url?: string | null } | null } | null
 }
 
+export interface WahooUser {
+  id: number
+}
+
 export interface WahooWorkoutPage {
   workouts: WahooWorkout[]
   total?: number
@@ -121,6 +125,8 @@ export interface WahooClientDeps {
   markOAuthTokenRefused: (user: string, provider: string, refreshToken?: string) => Promise<void>
   clearSyncAuthFailures: (user: string, providers: string[]) => Promise<void>
   ensureUserSchema: (user: string) => Promise<void>
+  /** Links the Wahoo user id to the Aurboda user, so webhook events find them; called when a connection completes. */
+  onUserAuthenticated?: (wahooUserId: string, username: string) => Promise<void>
   auditWarn: typeof auditWarn
   now: () => Date
 }
@@ -159,6 +165,7 @@ const errorSummaryOf = async (response: globalThis.Response): Promise<string> =>
 }
 
 export const wahooRedirectUri = (apiBaseUrl: string): string => `${apiBaseUrl}/auth/wahoocb`
+export const wahooWebhookUrl = (apiBaseUrl: string): string => `${apiBaseUrl}/webhooks/wahoo`
 
 export const wahooClient = (
   getCredentials: WahooCredentialGetter,
@@ -199,6 +206,8 @@ export const wahooClient = (
     const text = await response.text()
     return { body: (text ? JSON.parse(text) : null) as T, rateLimit }
   }
+
+  const getUser = (token: string): Promise<WahooAnswer<WahooUser>> => api('GET', '/v1/user', token)
 
   /** Wahoo rotates the refresh token; a token answer without one keeps the old (upsertOAuthToken does too). */
   const refresh = async (user: string, refreshToken: string): Promise<string> => {
@@ -300,6 +309,7 @@ export const wahooClient = (
       }
 
       await deps.ensureUserSchema(user)
+      const grant: { token: string; stored: boolean } = { stored: false, token: '' }
       try {
         const token = await tokenRequest({
           client_id: credentials.clientId,
@@ -308,14 +318,38 @@ export const wahooClient = (
           grant_type: 'authorization_code',
           redirect_uri: redirectUri,
         })
+        grant.token = token.access_token
+        // Before the token is stored, so a sign-in that cannot be linked leaves no grant behind.
+        const wahooUserId = deps.onUserAuthenticated
+          ? String((await getUser(token.access_token)).body.id)
+          : null
         await storeGrant(user, token)
+        grant.stored = true
+        if (deps.onUserAuthenticated && wahooUserId) await deps.onUserAuthenticated(wahooUserId, user)
         await deps.clearSyncAuthFailures(user, [WAHOO_PROVIDER])
         return { ok: true }
       } catch (failure) {
-        const message = failure instanceof Error ? failure.message : String(failure)
-        await deps.auditWarn(user, 'auth', 'Wahoo OAuth connection failed', {
-          error: [credentials.clientSecret, code].reduce((acc, secret) => redactSecret(acc, secret), message),
-        })
+        const redact = (error: unknown) =>
+          [credentials.clientSecret, code, grant.token].reduce(
+            (acc, secret) => redactSecret(acc, secret),
+            error instanceof Error ? error.message : String(error),
+          )
+        await deps.auditWarn(user, 'auth', 'Wahoo OAuth connection failed', { error: redact(failure) })
+        if (grant.token) {
+          try {
+            await api('DELETE', '/v1/permissions', grant.token)
+          } catch (revokeFailure) {
+            await deps.auditWarn(
+              user,
+              'auth',
+              'Wahoo access could not be revoked after the connection failed',
+              {
+                error: redact(revokeFailure),
+              },
+            )
+          }
+          if (grant.stored) await deps.deleteOAuthToken(user, WAHOO_PROVIDER)
+        }
         return { ok: false, reason: 'auth_failed' }
       }
     },
@@ -334,6 +368,9 @@ export const wahooClient = (
       await deps.deleteOAuthToken(user, WAHOO_PROVIDER)
       await deps.clearSyncAuthFailures(user, [WAHOO_PROVIDER])
     },
+
+    /** The Wahoo user the token belongs to. */
+    getUser,
 
     /** One page of the user's workouts, newest first. */
     listWorkouts(token: string, page: number, perPage: number): Promise<WahooAnswer<WahooWorkoutPage>> {

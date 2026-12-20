@@ -2,7 +2,7 @@ import type { ProviderSyncStatus } from '@aurboda/api-spec'
 
 import { describe, expect, test } from 'vitest'
 
-import { wahooHoldUntil, wahooSyncStartText } from './wahoo'
+import { wahooHistoryText, wahooHoldUntil, wahooSyncStartText } from './wahoo'
 
 describe('wahooSyncStartText', () => {
   test('says nothing for a started sync', () => {
@@ -34,5 +34,18 @@ describe('wahooHoldUntil', () => {
     expect(wahooHoldUntil(undefined, now)).toBeNull()
     expect(wahooHoldUntil([state(null)], now)).toBeNull()
     expect(wahooHoldUntil([state('2026-06-01T11:00:00Z')], now)).toBeNull()
+  })
+})
+
+describe('wahooHistoryText', () => {
+  test('says nothing once the history is complete, or when the server does not say', () => {
+    expect(wahooHistoryText(true, 12)).toBeNull()
+    expect(wahooHistoryText(undefined, undefined)).toBeNull()
+  })
+
+  test('counts the pages done while the history is still listed', () => {
+    expect(wahooHistoryText(false, 1)).toBe('History: not listed yet; the next syncs go through it.')
+    expect(wahooHistoryText(false, 2)).toBe('History: 1 page imported, continuing.')
+    expect(wahooHistoryText(false, 5)).toBe('History: 4 pages imported, continuing.')
   })
 })

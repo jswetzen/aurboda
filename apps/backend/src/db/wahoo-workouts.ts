@@ -57,3 +57,34 @@ export const setWahooWorkoutOutcome = async (
     [workoutId, outcome],
   )
 }
+
+export interface WahooHistory {
+  /** The page of the workout list the next pass goes on from while the history is not complete. */
+  next_page: number
+  /** Whether the whole list has been walked once. */
+  complete: boolean
+}
+
+export const getWahooHistory = async (user: string): Promise<WahooHistory> => {
+  const result = await query<{ next_page: number; complete: boolean }>(
+    user,
+    `SELECT next_page, complete FROM wahoo_history WHERE singleton`,
+  )
+  const row = result.rows[0]
+  return row ? { complete: row.complete, next_page: row.next_page } : { complete: false, next_page: 1 }
+}
+
+export const setWahooHistory = async (user: string, history: WahooHistory): Promise<void> => {
+  await query(
+    user,
+    `INSERT INTO wahoo_history (singleton, next_page, complete, updated_at)
+     VALUES (true, $1, $2, NOW())
+     ON CONFLICT (singleton) DO UPDATE SET
+       next_page = EXCLUDED.next_page, complete = EXCLUDED.complete, updated_at = NOW()`,
+    [history.next_page, history.complete],
+  )
+}
+
+export const deleteWahooHistory = async (user: string): Promise<void> => {
+  await query(user, `DELETE FROM wahoo_history`)
+}

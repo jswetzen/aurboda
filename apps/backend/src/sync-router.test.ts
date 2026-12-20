@@ -615,6 +615,17 @@ describe('sync router', () => {
       const status = await request(app).get('/sync/wahoo/status')
       expect(status.body).toEqual({ states, success: true })
 
+      const withHistory = appWith({
+        getWahooHistory: vi.fn().mockResolvedValue({ complete: false, next_page: 4 }),
+        getWahooSyncStates: vi.fn().mockResolvedValue(states),
+      })
+      expect((await request(withHistory).get('/sync/wahoo/status')).body).toEqual({
+        history_complete: false,
+        history_next_page: 4,
+        states,
+        success: true,
+      })
+
       const reset = await request(app).delete('/sync/wahoo/state')
       expect(reset.status).toBe(200)
       expect(resetWahooSyncState).toHaveBeenCalledWith('testuser')

@@ -32,21 +32,29 @@ The server needs a Wahoo API app. One app serves every user of the server.
    `https://aurboda.example.com/api/auth/wahoocb`. The admin settings page shows the exact value.
 4. Copy the **Client ID** and **Client secret** into **Admin settings → Wahoo API** (or
    `PATCH /api/admin/settings` with `wahoo_client_id` and `wahoo_client_secret`).
+5. For [webhooks](#webhooks), enter the webhook URL `{API_BASE_URL}/webhooks/wahoo` (for example
+   `https://aurboda.example.com/api/webhooks/wahoo`; the admin settings page shows it) in the app's settings,
+   choose a webhook token there, and save the same token as **Webhook token** in **Admin settings → Wahoo
+   API** (`wahoo_webhook_token`). It is stored like a secret: the settings only say whether one is set.
 
 ### Sandbox and production
 
 Wahoo counts calls per app, shared by every user of the server. A new app starts in the sandbox, which allows
 25 calls per 5 minutes, 100 per hour and 250 per day; an app Wahoo has approved for production allows 200,
 1000 and 5000. Listing 30 workouts is one call and each workout's details are one more (the file download
-itself is not counted), so in the sandbox a long history fills in over several syncs. Ask Wahoo for
-production access when more than a handful of people use the server.
+itself is not counted), so in the sandbox a long history fills in over several syncs, each going on where
+the last one stopped (see [How sync works](#how-sync-works)). Ask Wahoo for production access when more than
+a handful of people use the server.
 
 ## User setup
 
 1. Open **Data sources → Wahoo** and press **Connect Wahoo**. Wahoo asks you to allow access.
 2. Press **Sync now**, or wait for the next background sync.
 
-**Disconnect** revokes Aurboda's access at Wahoo, forgets the token and the sync state. Activities already
+While the first syncs still go through your history, the page says how many pages of 30 workouts are done.
+
+**Disconnect** revokes Aurboda's access at Wahoo, forgets the token, the sync state, how far the history was
+listed and which Wahoo user the account is (so webhook events for it are ignored). Activities already
 imported stay, and so does the record of which workouts were imported, so connecting again does not fetch
 them again.
 
@@ -54,28 +62,63 @@ them again.
 
 - **Polling.** The background scheduler syncs Wahoo like the other
   [pull-based sources](./data-sources.md#sync-behavior), at the `wahoo` key of `sync_intervals` (30 minutes by
-  default). **Sync now** starts a pass straight away. Wahoo's webhooks are not used: they would need the
-  server to be reachable from Wahoo.
-- **Only what is new.** A pass lists your workouts newest first, 30 to a page, and stops at the first page
-  whose workouts are all settled; the first pass lists the whole history. It then fetches each workout that
-  needs work, oldest first, and imports its file. Each workout's outcome (`imported`, `no_file` or `failed`
-  with its attempt count) is kept, so later passes skip it.
+  default). **Sync now** starts a pass straight away. With [webhooks](#webhooks) set up, new workouts
+  arrive by themselves and polling is the safety net that catches what an event missed.
+- **Only what is new.** A pass lists your workouts newest first, 30 to a page. For each page it fetches the
+  workouts that need work, oldest first within the page, and imports their files, then reads the next page;
+  it stops at the first page whose workouts are all settled. Each workout's outcome (`imported`, `no_file`
+  or `failed` with its attempt count) is kept, so later passes skip it.
+- **History, page by page.** Until the whole list has been read once, a pass goes on after that settled page
+  from the page the last pass stopped on (kept per user in `wahoo_history`), to the end of the list, storing
+  the next page after each one it finishes. New workouts only push older ones to later pages, so going on
+  from a stored page may read a workout again but never skips one. Reaching the last page marks the history
+  complete; from then on a pass reads only until the first settled page.
 - **One import run per pass.** A pass that imports files opens one run of the activity files import, so each
   pass shows in the [import history](./data-import.md) with an outcome per file, under the path
   `wahoo/<workout id> <name>.fit`.
 - **Rate limit.** Every Wahoo answer says how many calls are left. When two or fewer are left, or Wahoo
   answers 429, the pass stops, keeps what it settled, and stores Wahoo's reset time as the sync state's
-  `retry_after`; no pass runs before it. A pass stopped while still listing settles nothing, so the next
-  pass sees the older workouts too.
+  `retry_after`; no pass runs before it. The next pass goes on from the page the stop happened on. A stop
+  past the first page also marks the history incomplete again, so the next pass reads on from there past
+  the settled pages before it; a stop on the first page leaves its unsettled workouts first in the list,
+  where the next pass finds them anyway.
 - **Tokens.** Wahoo allows ten live tokens per user and app, so Aurboda uses the stored access token until it
   expires and only then refreshes it, keeping the new refresh token Wahoo hands out each time.
 - **Reset** (`DELETE /api/sync/wahoo/state`, MCP `reset_sync_state` with `provider: "wahoo"`) forgets the
-  sync state, a rate-limit hold included. Which workouts were imported is kept.
+  sync state, a rate-limit hold included. Which workouts were imported and how far the history was listed
+  are kept.
 - **A refused connection.** When Wahoo turns down the refresh token, for example after you removed Aurboda
   from your Wahoo account, the [`sync_auth_failed` alert](./data-sources.md#sync-alerts) is raised; connect
   again on the page. Wahoo never raises a quiet-source alert: rides are irregular.
 - A manual activity files import and a Wahoo pass share the one open run of that source: starting one closes
   the other's open run, and the Wahoo pass then ends with an error and tries again next time.
+
+## Webhooks
+
+Wahoo can tell the server about each new workout as soon as it is processed, so it arrives within moments
+instead of at the next poll.
+
+- **URL and token.** Wahoo posts JSON events to `https://<host>/api/webhooks/wahoo` (the webhook URL in the
+  Wahoo app's settings). Each event carries the webhook token chosen in the Wahoo developer portal, and the
+  server compares it with `wahoo_webhook_token`. Without a token set on the server, or with another, the
+  event is answered 401 and logged on the server without the token. Since Wahoo retries a failed delivery
+  after 30 minutes, 4 hours, 24 hours and 72 hours, set the token on both sides together.
+- **What an event does.** A `workout_summary` event (the type may also arrive as `event_type`) names the
+  Wahoo user and the workout and links its FIT file. The server answers 200 at once, then imports the file
+  in an activity files import run of its own, under the path `wahoo/<workout id>.fit`, and records the
+  outcome as a sync pass would. A workout already imported is skipped; one without a file yet is recorded as
+  `no_file`, which the scheduled pass tries again. An event costs no Wahoo API call: the file comes from
+  Wahoo's CDN.
+- **Which user.** The server keeps which Wahoo user id belongs to which account (`wahoo_user_mappings` in
+  the central database), written when the connection completes by asking Wahoo for the user (`GET
+/v1/user`); a connection whose user cannot be read fails and is revoked. Accounts connected before
+  webhooks get their mapping on the next scheduled pass, which spends that one call. Events for an unknown
+  user, other event types and events without a workout are answered 200 and ignored, so Wahoo does not send
+  them again. Events for a read-only account are acknowledged but not imported.
+- **Polling stays.** The scheduled pass still runs; with webhooks it mostly finds nothing new.
+- **Reaching the server.** Wahoo must reach `/api/webhooks/wahoo` over HTTPS. A deployment that limits
+  `/api/webhooks/` to known sender addresses must let Wahoo's through. When a reverse proxy guards the API,
+  the path must be open (see [docs/proxy](./proxy/)).
 
 ### REST and MCP
 

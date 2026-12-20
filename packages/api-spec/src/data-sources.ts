@@ -167,7 +167,7 @@ export const dataSources: DataSourceInfo[] = [
     doc: 'wahoo.md',
     provides:
       'Workouts recorded with Wahoo devices and apps, from their FIT files: heart rate, cadence, power, speed, elevation, GPS routes',
-    how: 'Pull (Wahoo Cloud API)',
+    how: 'Pull (Wahoo Cloud API) + Push (webhooks)',
     adminSetup: 'Wahoo client ID and secret (admin setting)',
     userSetup: 'OAuth connect',
   },

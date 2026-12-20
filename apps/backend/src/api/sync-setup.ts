@@ -32,6 +32,7 @@ import {
   requeueOutboundSync,
   storeMediaPlays,
   upsertUserSettings,
+  getWahooHistory,
 } from '../db/index.ts'
 import { processActivityWatchEvents } from '../integrations/activitywatch/sync.ts'
 import {
@@ -217,6 +218,7 @@ export const mountSyncRouter = ({
         resetDropboxSyncState: (user) => resetProviderSyncState(user, 'dropbox'),
         startWahooSync: (user) => wahoo.startSync(user),
         getWahooSyncStates: (user) => transformSyncStates(user, 'wahoo'),
+        getWahooHistory: (user) => getWahooHistory(user),
         resetWahooSyncState: (user) => resetProviderSyncState(user, 'wahoo'),
         onSourceArrivals: sourceEnrichQueue
           ? (user, arrivals) => void sourceEnrichQueue.enqueue(user, arrivals)

@@ -1,7 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 
 import { cleanTestDb, getTestUser, startTestDb, stopTestDb } from '../test/db-test-helper.ts'
-import { getWahooWorkouts, setWahooWorkoutOutcome } from './wahoo-workouts.ts'
+import {
+  deleteWahooHistory,
+  getWahooHistory,
+  getWahooWorkouts,
+  setWahooHistory,
+  setWahooWorkoutOutcome,
+} from './wahoo-workouts.ts'
 
 const CONTAINER_TIMEOUT = 120_000
 
@@ -60,5 +66,18 @@ describe('Wahoo workouts integration', () => {
 
     await setWahooWorkoutOutcome(user, 9, 'imported')
     expect((await getWahooWorkouts(user, [9])).get(9)?.updated_at.getTime()).toBeGreaterThan(first!.getTime())
+  })
+
+  test('the history starts at page 1, keeps where it got, and is forgotten on delete', async () => {
+    const user = getTestUser()
+    expect(await getWahooHistory(user)).toEqual({ complete: false, next_page: 1 })
+
+    await setWahooHistory(user, { complete: false, next_page: 7 })
+    expect(await getWahooHistory(user)).toEqual({ complete: false, next_page: 7 })
+    await setWahooHistory(user, { complete: true, next_page: 12 })
+    expect(await getWahooHistory(user)).toEqual({ complete: true, next_page: 12 })
+
+    await deleteWahooHistory(user)
+    expect(await getWahooHistory(user)).toEqual({ complete: false, next_page: 1 })
   })
 })

@@ -387,6 +387,17 @@ export const systemTables: Record<string, string> = {
     )
   `,
 
+  // How far the Wahoo history listing got: the page the next pass goes on from, until the whole list was walked once.
+  wahoo_history: `
+    CREATE TABLE IF NOT EXISTS wahoo_history (
+      singleton   BOOLEAN PRIMARY KEY DEFAULT true,
+      next_page   INT NOT NULL DEFAULT 1,
+      complete    BOOLEAN NOT NULL DEFAULT false,
+      updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CHECK (singleton)
+    )
+  `,
+
   // The "productivity:" prefix can make a valid device name exceed the old VARCHAR(100).
   sync_state_device_names: `
     DO $$ BEGIN

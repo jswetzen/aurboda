@@ -252,6 +252,7 @@ export interface SyncRouterDeps {
   /** Absent when the Wahoo integration is not wired (tests). */
   startWahooSync?: (user: string) => Promise<WahooSyncStart>
   getWahooSyncStates?: (user: string) => Promise<ProviderSyncStatus[]>
+  getWahooHistory?: (user: string) => Promise<{ complete: boolean; next_page: number }>
   resetWahooSyncState?: (user: string) => Promise<void>
   getActivityWatchSyncStates: (user: string) => Promise<ProviderSyncStatus[]>
   getSyncStatus: (user: string, provider: SyncStatusQuery['provider']) => Promise<SyncStatus>
@@ -1050,7 +1051,12 @@ export const createSyncRouter = (deps: SyncRouterDeps, authMiddleware: AnyMiddle
     async (req, res) => {
       try {
         const states = deps.getWahooSyncStates ? await deps.getWahooSyncStates(req.user!) : []
-        res.json({ states, success: true })
+        const history = await deps.getWahooHistory?.(req.user!)
+        res.json({
+          states,
+          success: true,
+          ...(history ? { history_complete: history.complete, history_next_page: history.next_page } : {}),
+        })
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unknown error'
         res.status(500).json({ error: message, success: false })

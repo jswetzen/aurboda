@@ -4,7 +4,7 @@ import cors from 'cors'
 import express, { json, type NextFunction, type Request, type Response } from 'express'
 import { Client } from 'pg'
 
-import type { FeedPostRecord, ScrobblePageParams } from './db/index.ts'
+import type { FeedPostRecord, ScrobblePageParams, WahooWorkoutOutcome } from './db/index.ts'
 import type { FeedDeliver } from './routes/feed-router.ts'
 import type { ArticleMentionDeps } from './services/article-mentions.ts'
 
@@ -30,6 +30,7 @@ import {
   setupGarminPush,
   setupOuraWebhook,
   setupStravaWebhook,
+  setupWahooWebhook,
   setupWithingsWebhook,
 } from './api/webhooks-setup.ts'
 import { createAuth } from './auth.ts'
@@ -105,7 +106,10 @@ import {
   setDropboxCursor,
   setDropboxFolderPath,
   getSyncState as getProviderSyncState,
+  deleteWahooHistory,
+  getWahooHistory,
   getWahooWorkouts,
+  setWahooHistory,
   setWahooWorkoutOutcome,
 } from './db/index.ts'
 import { errorResponseBody, httpError, isHttpError } from './http-error.ts'
@@ -623,7 +627,9 @@ const main = async () => {
     const clientSecret = await centralDb.getServerSetting('wahoo_client_secret')
     return clientId && clientSecret ? { clientId, clientSecret } : null
   }
-  const wahoo = wahooClient(getWahooCredentials, apiBaseUrl)
+  const wahoo = wahooClient(getWahooCredentials, apiBaseUrl, {
+    onUserAuthenticated: (wahooUserId, username) => centralDb.upsertWahooUserMapping(wahooUserId, username),
+  })
 
   const getGarminOAuthCredentials = async () => {
     const clientId = await centralDb.getServerSetting('garmin_client_id')
@@ -726,20 +732,30 @@ const main = async () => {
     setFolderPath: (user, folderPath) => setDropboxFolderPath(user, folderPath),
   })
 
+  const wahooImportDeps = {
+    client: wahoo,
+    getWorkouts: (u: string, ids: number[]) => getWahooWorkouts(u, ids),
+    imports: serverSideImports,
+    setWorkoutOutcome: (u: string, id: number, outcome: WahooWorkoutOutcome) =>
+      setWahooWorkoutOutcome(u, id, outcome),
+  }
   const wahooService = createWahooService({
     client: wahoo,
+    deleteHistory: (user) => deleteWahooHistory(user),
+    deleteUserMapping: (user) => centralDb.deleteWahooUserMappingByUsername(user),
     getVisibleSyncStates: (user, provider) => getVisibleSyncStates(user, provider),
     resetSyncState: (user) => resetProviderSyncState(user, 'wahoo'),
     runPass: (user) =>
       syncWahooWorkouts(user, {
+        ...wahooImportDeps,
         auditInfo,
         auditWarn,
-        client: wahoo,
+        getHistory: (u) => getWahooHistory(u),
+        getMappedWahooUserId: (u) => centralDb.getWahooUserIdByUsername(u),
         getSyncState: (u) => getProviderSyncState(u, WAHOO_PROVIDER, WAHOO_DATA_TYPE),
-        getWorkouts: (u, ids) => getWahooWorkouts(u, ids),
-        imports: serverSideImports,
         now: () => new Date(),
-        setWorkoutOutcome: (u, id, outcome) => setWahooWorkoutOutcome(u, id, outcome),
+        saveWahooUserMapping: (wahooUserId, u) => centralDb.upsertWahooUserMapping(wahooUserId, u),
+        setHistory: (u, history) => setWahooHistory(u, history),
         upsertSyncState: (u, state) => upsertSyncState(u, state),
       }),
   })
@@ -1908,6 +1924,7 @@ const main = async () => {
   httpd.use('/webhooks/garmin', garminPushBodyParser(garminPushToken(sessionSecret)))
   httpd.use('/webhooks/strava', stravaWebhookBodyParser())
   httpd.use('/webhooks/oura', ouraWebhookBodyParser())
+  httpd.use('/webhooks/wahoo', json({ limit: '64kb' }))
   httpd.use(json({ limit: '10mb' }))
 
   httpd.use(createAuditLogMiddleware(bearerUser, isDeletedUser))
@@ -1987,6 +2004,8 @@ const main = async () => {
     pushQueue: garminPushQueue,
     sessionSecret,
   })
+
+  setupWahooWebhook({ centralDb, httpd, importDeps: wahooImportDeps, isReadOnly })
 
   const withingsWebhook = setupWithingsWebhook({
     centralDb,

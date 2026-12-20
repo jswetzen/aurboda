@@ -23,6 +23,8 @@ const setup = ({
       disconnect: vi.fn(async () => {}),
       isConnected: vi.fn(async () => connected),
     },
+    deleteHistory: vi.fn(async () => {}),
+    deleteUserMapping: vi.fn(async () => true),
     getVisibleSyncStates: vi.fn(async () => states),
     resetSyncState: vi.fn(async () => {}),
     runPass,
@@ -62,9 +64,11 @@ describe('startSync', () => {
   })
 })
 
-test('disconnect revokes and forgets the sync state', async () => {
+test('disconnect revokes and forgets the mapping, the sync state and the history position', async () => {
   const { deps, service } = setup()
   await service.disconnect('alice')
   expect(deps.client.disconnect).toHaveBeenCalledWith('alice')
+  expect(deps.deleteUserMapping).toHaveBeenCalledWith('alice')
   expect(deps.resetSyncState).toHaveBeenCalledWith('alice')
+  expect(deps.deleteHistory).toHaveBeenCalledWith('alice')
 })

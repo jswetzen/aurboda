@@ -1,10 +1,11 @@
 import { describe, expect, test, vi } from 'vitest'
 
-import type { SyncState, WahooWorkoutOutcome, WahooWorkoutRecord } from '../../db/index.ts'
+import type { SyncState, WahooHistory, WahooWorkoutOutcome, WahooWorkoutRecord } from '../../db/index.ts'
 import type { ServerSideActivityFileImports } from '../../services/archive-imports/server-side.ts'
 import type { WahooAnswer, WahooRateLimit, WahooWorkout, WahooWorkoutPage } from './client.ts'
 
 import {
+  importWahooWebhookWorkout,
   syncWahooWorkouts,
   WAHOO_PAGE_SIZE,
   wahooImportPath,
@@ -49,8 +50,12 @@ const setup = ({
     outcome: 'imported',
   })) as ServerSideActivityFileImports['importFile'],
   downloadFile = async (url: string) => new TextEncoder().encode(url),
+  history = { complete: false, next_page: 1 } as WahooHistory,
+  mappedWahooUserId = '60462' as string | null,
+  getUser = async (): Promise<WahooAnswer<{ id: number }>> => ({ body: { id: 60462 }, rateLimit: plenty }),
 } = {}) => {
   const order: string[] = []
+  const histories: WahooHistory[] = []
   const states: SyncState[] = []
   const queue = [...pages]
   const limits = [...listLimits]
@@ -76,6 +81,10 @@ const setup = ({
     client: {
       downloadFile: vi.fn(downloadFile),
       getAccessToken: vi.fn(async () => 'tok'),
+      getUser: vi.fn(async () => {
+        order.push('user')
+        return getUser()
+      }),
       getWorkout: vi.fn(async (_token: string, id: number) => {
         order.push(`detail ${id}`)
         const answer = detail(id)
@@ -93,6 +102,8 @@ const setup = ({
         }
       }),
     },
+    getHistory: vi.fn(async () => history),
+    getMappedWahooUserId: vi.fn(async () => mappedWahooUserId),
     getSyncState: vi.fn(async () => state),
     getWorkouts: vi.fn(
       async (_user: string, ids: number[]) =>
@@ -102,6 +113,10 @@ const setup = ({
     ),
     imports,
     now: () => NOW,
+    saveWahooUserMapping: vi.fn(async () => {}),
+    setHistory: vi.fn(async (_user, h) => {
+      histories.push(h)
+    }),
     setWorkoutOutcome: vi.fn(async (_user, id, outcome) => {
       order.push(`settle ${id} ${outcome}`)
     }),
@@ -109,7 +124,7 @@ const setup = ({
       states.push(s)
     }),
   }
-  return { deps, imports, order, states }
+  return { deps, histories, imports, order, states }
 }
 
 describe('workoutNeedsWork', () => {
@@ -141,8 +156,8 @@ describe('syncWahooWorkouts', () => {
     expect(states).toEqual([])
   })
 
-  test('a first sync walks every page and imports oldest first in one run', async () => {
-    const { deps, imports, order, states } = setup({
+  test('a first sync walks every page, importing each page oldest first, in one run', async () => {
+    const { deps, histories, imports, order, states } = setup({
       pages: [workouts(32, WAHOO_PAGE_SIZE), workouts(2, 2)],
       total: 32,
     })
@@ -155,16 +170,18 @@ describe('syncWahooWorkouts', () => {
       workouts_without_file: 0,
     })
     expect(imports.start).toHaveBeenCalledTimes(1)
-    expect(order.slice(0, 6)).toEqual([
+    expect(order.slice(0, 5)).toEqual([
       'list 1',
-      'list 2',
-      'detail 1',
+      'detail 3',
       'start',
-      'import wahoo/1 Ride 1.fit',
-      'settle 1 imported',
+      'import wahoo/3 Ride 3.fit',
+      'settle 3 imported',
     ])
+    expect(order.indexOf('settle 32 imported')).toBeLessThan(order.indexOf('list 2'))
+    expect(order.slice(order.indexOf('list 2'), order.indexOf('list 2') + 2)).toEqual(['list 2', 'detail 1'])
     expect(order.at(-1)).toBe('complete')
-    expect(deps.client.downloadFile).toHaveBeenCalledWith('https://cdn.example/1.fit', expect.any(Number))
+    expect(histories).toEqual([{ complete: true, next_page: 3 }])
+    expect(deps.client.downloadFile).toHaveBeenCalledWith('https://cdn.example/3.fit', expect.any(Number))
     expect(states.at(0)?.status).toBe('syncing')
     expect(states.at(-1)).toEqual({
       data_type: 'workouts',
@@ -174,9 +191,10 @@ describe('syncWahooWorkouts', () => {
     })
   })
 
-  test('stops listing at the first page where every workout is settled', async () => {
+  test('with the history complete, stops listing at the first page where every workout is settled', async () => {
     const rows = new Map(workouts(99, 2 * WAHOO_PAGE_SIZE - 1).map((w) => [w.id, record('imported')]))
-    const { deps, order } = setup({
+    const { deps, histories, order } = setup({
+      history: { complete: true, next_page: 9 },
       pages: [workouts(100, WAHOO_PAGE_SIZE), workouts(70, WAHOO_PAGE_SIZE), workouts(40, WAHOO_PAGE_SIZE)],
       rows,
     })
@@ -184,13 +202,27 @@ describe('syncWahooWorkouts', () => {
     expect(result.workouts_found).toBe(1)
     expect(order).toEqual([
       'list 1',
-      'list 2',
       'detail 100',
       'start',
       'import wahoo/100 Ride 100.fit',
       'settle 100 imported',
+      'list 2',
       'complete',
     ])
+    expect(histories).toEqual([])
+  })
+
+  test('with the history not complete, goes on from the stored page after the settled one', async () => {
+    const rows = new Map(workouts(100, WAHOO_PAGE_SIZE).map((w) => [w.id, record('imported')]))
+    const { deps, histories, order } = setup({
+      history: { complete: false, next_page: 4 },
+      pages: [workouts(100, WAHOO_PAGE_SIZE), workouts(10, 2)],
+      rows,
+    })
+    await syncWahooWorkouts('alice', deps)
+    expect(vi.mocked(deps.client.listWorkouts).mock.calls.map(([, page]) => page)).toEqual([1, 4])
+    expect(order).toContain('settle 9 imported')
+    expect(histories).toEqual([{ complete: true, next_page: 5 }])
   })
 
   test('opens no run when nothing is new', async () => {
@@ -289,15 +321,119 @@ describe('syncWahooWorkouts', () => {
     expect(deps.auditInfo).toHaveBeenCalled()
   })
 
-  test('a 429 while listing stops before settling anything, so older workouts are not hidden', async () => {
+  test('a 429 while listing keeps the settled pages and stores the page to go on from', async () => {
     const resetAt = new Date(NOW.getTime() + 60_000)
-    const { deps, states } = setup({
+    const { deps, histories, states } = setup({
       pages: [workouts(40, WAHOO_PAGE_SIZE), apiError(429, { remaining: 0, resetAt })],
     })
     const result = await syncWahooWorkouts('alice', deps)
-    expect(result).toMatchObject({ retry_after: resetAt, status: 'rate_limited', workouts_found: 0 })
-    expect(deps.client.getWorkout).not.toHaveBeenCalled()
+    expect(result).toMatchObject({
+      retry_after: resetAt,
+      status: 'rate_limited',
+      workouts_found: 30,
+      workouts_imported: 30,
+    })
+    expect(histories).toEqual([{ complete: false, next_page: 2 }])
     expect(states.at(-1)?.retry_after).toEqual(resetAt)
+  })
+
+  test('a history cut by the rate limit is finished over several passes, then only new workouts are listed', async () => {
+    const all = workouts(100, 100)
+    const page = (n: number) => all.slice((n - 1) * WAHOO_PAGE_SIZE, n * WAHOO_PAGE_SIZE)
+    const rows = new Map<number, WahooWorkoutRecord>()
+    let history: WahooHistory = { complete: false, next_page: 1 }
+    const run = async (budget: number) => {
+      let calls = 0
+      const pass = setup({ history, rows })
+      vi.mocked(pass.deps.client.listWorkouts).mockImplementation(async (_t, n) => {
+        calls++
+        return {
+          body: { page: n, per_page: WAHOO_PAGE_SIZE, total: all.length, workouts: page(n) },
+          rateLimit: { remaining: budget - calls, resetAt: new Date(NOW.getTime() + 60_000) },
+        }
+      })
+      vi.mocked(pass.deps.client.getWorkout).mockImplementation(async (_t, id) => {
+        calls++
+        return {
+          body: { id, workout_summary: { file: { url: `https://cdn.example/${id}.fit` } } },
+          rateLimit: { remaining: budget - calls, resetAt: new Date(NOW.getTime() + 60_000) },
+        }
+      })
+      vi.mocked(pass.deps.setWorkoutOutcome).mockImplementation(async (_u, id, outcome) => {
+        rows.set(id, record(outcome))
+      })
+      vi.mocked(pass.deps.setHistory).mockImplementation(async (_u, h) => {
+        history = h
+      })
+      const result = await syncWahooWorkouts('alice', pass.deps)
+      return { listed: vi.mocked(pass.deps.client.listWorkouts).mock.calls.map(([, n]) => n), result }
+    }
+
+    const first = await run(45)
+    expect(first.result.status).toBe('rate_limited')
+    expect(history).toEqual({ complete: false, next_page: 2 })
+
+    const second = await run(45)
+    expect(second.listed).toEqual([1, 2, 3])
+    expect(history).toEqual({ complete: false, next_page: 3 })
+
+    let passes = 0
+    while (!history.complete && passes++ < 10) await run(45)
+    expect(history.complete).toBe(true)
+    expect(rows.size).toBe(100)
+    expect([...rows.values()].every((r) => r.outcome === 'imported')).toBe(true)
+
+    const quiet = await run(45)
+    expect(quiet.listed).toEqual([1])
+    expect(quiet.result).toMatchObject({ status: 'success', workouts_found: 0 })
+  })
+
+  test('a rate-limit stop past page 1 of a complete history makes the next pass go on from there', async () => {
+    const resetAt = new Date(NOW.getTime() + 60_000)
+    const { deps, histories } = setup({
+      history: { complete: true, next_page: 20 },
+      pages: [workouts(200, WAHOO_PAGE_SIZE), apiError(429, { remaining: 0, resetAt })],
+    })
+    await syncWahooWorkouts('alice', deps)
+    expect(histories).toEqual([{ complete: false, next_page: 2 }])
+  })
+
+  test('a rate-limit stop on page 1 stores no page: its unsettled workouts stay first in the list', async () => {
+    const resetAt = new Date(NOW.getTime() + 240_000)
+    const { deps, histories } = setup({
+      detail: (id) => ({
+        body: { id, workout_summary: { file: { url: `https://cdn.example/${id}.fit` } } },
+        rateLimit: { remaining: 2, resetAt },
+      }),
+      history: { complete: true, next_page: 5 },
+      pages: [[{ id: 3 }, { id: 2 }, { id: 1 }]],
+    })
+    expect((await syncWahooWorkouts('alice', deps)).status).toBe('rate_limited')
+    expect(histories).toEqual([])
+  })
+
+  test('fills in a missing Wahoo user mapping with one user call', async () => {
+    const { deps, order } = setup({ mappedWahooUserId: null, pages: [[]] })
+    await syncWahooWorkouts('alice', deps)
+    expect(order[0]).toBe('user')
+    expect(deps.saveWahooUserMapping).toHaveBeenCalledWith('60462', 'alice')
+
+    const mapped = setup({ pages: [[]] })
+    await syncWahooWorkouts('alice', mapped.deps)
+    expect(mapped.deps.client.getUser).not.toHaveBeenCalled()
+  })
+
+  test('a user lookup that fails is warned about and the pass goes on', async () => {
+    const { deps } = setup({
+      getUser: async () => {
+        throw apiError(500)
+      },
+      mappedWahooUserId: null,
+      pages: [[{ id: 1 }]],
+    })
+    expect(await syncWahooWorkouts('alice', deps)).toMatchObject({ status: 'success', workouts_imported: 1 })
+    expect(deps.saveWahooUserMapping).not.toHaveBeenCalled()
+    expect(deps.auditWarn).toHaveBeenCalled()
   })
 
   test('a stored hold that has not passed skips the pass without touching the state', async () => {
@@ -359,5 +495,46 @@ describe('syncWahooWorkouts', () => {
     })
     expect(await syncWahooWorkouts('alice', deps)).toMatchObject({ workouts_imported: 1 })
     expect(deps.setWorkoutOutcome).toHaveBeenCalledWith('alice', 1, 'imported')
+  })
+})
+
+describe('importWahooWebhookWorkout', () => {
+  const webhookSetup = (rows = new Map<number, WahooWorkoutRecord>()) => {
+    const { deps, imports, order } = setup({ rows })
+    return { deps, imports, order }
+  }
+
+  test('imports the file in a run of its own and settles the workout', async () => {
+    const { deps, imports, order } = webhookSetup()
+    expect(
+      await importWahooWebhookWorkout('alice', { fileUrl: 'https://cdn.example/7.fit', id: 7 }, deps),
+    ).toBe('imported')
+    expect(order).toEqual(['start', 'import wahoo/7.fit', 'settle 7 imported', 'complete'])
+    expect(imports.start).toHaveBeenCalledTimes(1)
+    expect(deps.client.getWorkout).not.toHaveBeenCalled()
+  })
+
+  test('skips a workout already imported', async () => {
+    const { deps, order } = webhookSetup(new Map([[7, record('imported')]]))
+    expect(
+      await importWahooWebhookWorkout('alice', { fileUrl: 'https://cdn.example/7.fit', id: 7 }, deps),
+    ).toBe('already_imported')
+    expect(order).toEqual([])
+  })
+
+  test('a workout without a file is settled no_file for the scheduled pass', async () => {
+    const { deps, imports, order } = webhookSetup()
+    expect(await importWahooWebhookWorkout('alice', { fileUrl: null, id: 7 }, deps)).toBe('no_file')
+    expect(order).toEqual(['settle 7 no_file'])
+    expect(imports.start).not.toHaveBeenCalled()
+  })
+
+  test('a failed download is recorded and settled failed', async () => {
+    const { deps, order } = webhookSetup(new Map([[7, record('failed', { attempts: 1 })]]))
+    vi.mocked(deps.client.downloadFile).mockRejectedValue(new Error('CDN 404'))
+    expect(
+      await importWahooWebhookWorkout('alice', { fileUrl: 'https://cdn.example/7.fit', id: 7 }, deps),
+    ).toBe('failed')
+    expect(order).toEqual(['start', 'failed wahoo:7', 'settle 7 failed', 'complete'])
   })
 })

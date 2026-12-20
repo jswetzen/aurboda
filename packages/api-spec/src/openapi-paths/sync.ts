@@ -50,6 +50,7 @@ import {
   stravaWebhookBodySchema,
   stravaWebhookChallengeQuerySchema,
   stravaWebhookChallengeResponseSchema,
+  wahooWebhookBodySchema,
   webhookOkSchema,
   withingsNotifyBodySchema,
 } from '../schemas/webhooks.ts'
@@ -497,6 +498,24 @@ export const paths: ZodOpenApiPathsObject = {
         },
       },
       summary: 'Receive a Strava webhook event',
+      tags: ['Sync'],
+      'x-audience': 'webhook',
+    },
+  },
+  '/webhooks/wahoo': {
+    post: {
+      description:
+        "Wahoo's webhook event receiver. The body's `webhook_token` must equal the token an admin set as `wahoo_webhook_token` (and typed into the Wahoo app's settings); without one configured, or with another, the event is answered 401. A `workout_summary` event for a connected user is answered 200 at once and its FIT file (`workout_summary.file.url`) is then imported in the background through an archive import of the source activity_files, one run per event; a workout already imported is skipped, and one without a file yet is left for the scheduled sync. Other events, unknown users and bodies without a workout are answered 200 and ignored, so Wahoo does not send them again.",
+      requestBody: { content: { 'application/json': { schema: wahooWebhookBodySchema } } },
+      responses: {
+        200: {
+          content: { 'application/json': { schema: webhookOkSchema } },
+          description: 'Event acknowledged',
+        },
+        401: errorResponse('No webhook token configured, or the event carries another'),
+        413: errorResponse('Body too large'),
+      },
+      summary: 'Receive a Wahoo webhook event',
       tags: ['Sync'],
       'x-audience': 'webhook',
     },
