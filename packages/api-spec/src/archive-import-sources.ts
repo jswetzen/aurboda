@@ -173,7 +173,7 @@ export const archiveImportSources: ArchiveImportSourceInfo[] = [
     how_to_export: [
       'Ask Zero for your data: in the app, contact support or use the privacy or data request option.',
       'Zero emails you a link to a ZIP file. Download it.',
-      'Choose the ZIP file here, unopened. It is read in your browser: only firestore.json, which holds your fasts, is sent.',
+      'The ZIP is encrypted: enter the password Zero gave you for it, then choose the ZIP file here, unopened. It is read and decrypted in your browser: only firestore.json, which holds your fasts, is sent, and the password is not.',
     ],
     id: 'zero',
     index_paths: [],
@@ -183,6 +183,7 @@ export const archiveImportSources: ArchiveImportSourceInfo[] = [
     split_csv_paths: [],
     split_json_paths: [],
     split_xml_paths: [],
+    zip_password: true,
   },
   {
     archive_name: 'FIT, GPX or TCX files',

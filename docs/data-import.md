@@ -984,7 +984,10 @@ The fasts logged in the [Zero](https://zerolongevity.com/) fasting app, with the
 
 1. Ask Zero for your data: in the app, contact support or use the privacy or data request option.
 2. Zero emails you a link to a ZIP file, `zero.zip`. Download it.
-3. In Aurboda, open **Data sources → Import → Zero** and choose the ZIP file, unopened.
+3. In Aurboda, open **Data sources → Import → Zero**. The ZIP is encrypted: enter the password Zero gave you for it
+   in **Password**, then choose the ZIP file, unopened. It is decrypted in the browser, and the password is not
+   sent. A ZIP that is not encrypted needs no password; an encrypted one chosen without it, or with a wrong one, is
+   not read and the page says so.
 
 ### What is read
 

@@ -124,6 +124,10 @@ export const archiveImportSourceInfoSchema = z
       description:
         'true: the export is any number of separate files, chosen one by one or as ZIPs of them, rather than one archive. A loose file is sent with its name as its path, a file in a ZIP as <ZIP name>/<path in the ZIP>',
     }),
+    zip_password: z.boolean().optional().meta({
+      description:
+        'true: the service may send its export as a ZIP encrypted with a password, so a client asks for one. The ZIP is decrypted where it is read; the password is never sent',
+    }),
     name: z.string().meta({ description: 'The service name' }),
     nested_zip_paths: z.array(z.string()).meta({
       description:

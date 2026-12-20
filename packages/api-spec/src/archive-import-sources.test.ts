@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  archiveImportSources,
   archiveImportSourceInfo,
   archiveItemRank,
   archivePartBasePath,
@@ -247,6 +248,13 @@ describe('classifyArchivePath (withings)', () => {
 
 describe('classifyArchivePath (zero)', () => {
   const zero = archiveImportSourceInfo('zero')
+
+  it('is the one source whose ZIP may be encrypted', () => {
+    assert.deepEqual(
+      archiveImportSources.filter((source) => source.zip_password).map((source) => source.id),
+      ['zero'],
+    )
+  })
 
   it('has no index, and reads firestore.json wherever it is', () => {
     assert.deepEqual(zero.index_paths, [])
