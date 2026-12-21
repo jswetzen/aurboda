@@ -1,11 +1,10 @@
-import type { WahooSyncStart } from '@aurboda/api-spec'
-
 import type { SyncState } from '../db/index.ts'
 import type { WahooClient } from '../integrations/wahoo/client.ts'
 import type { WahooSyncResult } from '../integrations/wahoo/sync.ts'
 
 import { WAHOO_PROVIDER } from '../integrations/wahoo/client.ts'
 import { WAHOO_DATA_TYPE } from '../integrations/wahoo/sync.ts'
+import { createBackgroundSync } from './background-sync.ts'
 
 export interface WahooServiceDeps {
   client: Pick<WahooClient, 'disconnect' | 'isConnected'>
@@ -22,34 +21,17 @@ export interface WahooServiceDeps {
 }
 
 export const createWahooService = (deps: WahooServiceDeps) => {
-  const running = new Map<string, Promise<WahooSyncResult>>()
-
-  const isSyncing = async (user: string): Promise<boolean> =>
-    running.has(user) ||
-    (await deps.getVisibleSyncStates(user, WAHOO_PROVIDER)).some(
-      (state) => state.data_type === WAHOO_DATA_TYPE && state.status === 'syncing',
-    )
-
-  const run = (user: string): Promise<WahooSyncResult> => {
-    const pass = deps.runPass(user).finally(() => running.delete(user))
-    running.set(user, pass)
-    return pass
-  }
+  const sync = createBackgroundSync({
+    dataType: WAHOO_DATA_TYPE,
+    getVisibleSyncStates: deps.getVisibleSyncStates,
+    isConnected: (user) => deps.client.isConnected(user),
+    provider: WAHOO_PROVIDER,
+    runPass: deps.runPass,
+  })
 
   return {
-    /** Starts a pass in the background unless one is running or Wahoo is not connected. */
-    async startSync(user: string): Promise<WahooSyncStart> {
-      if (!(await deps.client.isConnected(user))) return 'not_connected'
-      if (await isSyncing(user)) return 'already_syncing'
-      void run(user).catch(() => undefined)
-      return 'syncing'
-    },
-
-    /** Runs a pass to its end, for the scheduler; null when one is running already. */
-    async syncNow(user: string): Promise<WahooSyncResult | null> {
-      if (await isSyncing(user)) return null
-      return run(user)
-    },
+    startSync: sync.startSync,
+    syncNow: sync.syncNow,
 
     isConnected: (user: string) => deps.client.isConnected(user),
 

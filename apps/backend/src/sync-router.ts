@@ -1,6 +1,7 @@
 import type { ParamsDictionary } from 'express-serve-static-core'
 
 import {
+  type BaseResponse,
   type GarminDataType,
   dailyAggregatesBodySchema,
   healthConnectDeletionsBodySchema,
@@ -115,6 +116,68 @@ import { validateBody, validateQuery } from './validation.ts'
 
 const resetDataType = ({ data_type, dataType }: SyncStateResetQuery): string | undefined =>
   data_type ?? dataType
+
+const errorMessageOf = (error: unknown): string => (error instanceof Error ? error.message : 'Unknown error')
+
+interface ProviderSyncRouteHandlers<StartBody, StartResponse, StatusResponse> {
+  /** Validates the POST body; a POST without one takes none. */
+  validateStart?: AnyMiddleware
+  /** Answers the POST's status code and body. */
+  start: (user: string, body: StartBody) => Promise<{ code: number; body: StartResponse | BaseResponse }>
+  status: (user: string) => Promise<StatusResponse>
+  reset: (user: string) => Promise<void>
+}
+
+/**
+ * POST `/<name>` (start a sync), GET `/<name>/status` and DELETE `/<name>/state` of a provider. Whatever a
+ * handler throws is answered 500 with its message.
+ */
+const mountProviderSyncRoutes = <
+  StartBody,
+  StartResponse extends BaseResponse,
+  StatusResponse extends BaseResponse,
+>(
+  router: TypedRouter,
+  authMiddleware: AnyMiddleware,
+  name: string,
+  handlers: ProviderSyncRouteHandlers<StartBody, StartResponse, StatusResponse>,
+): void => {
+  const noBody: AnyMiddleware = (_req, _res, next) => next()
+  router.post<ParamsDictionary, StartResponse | BaseResponse, StartBody>(
+    `/${name}`,
+    authMiddleware,
+    handlers.validateStart ?? noBody,
+    async (req, res) => {
+      try {
+        const { body, code } = await handlers.start(req.user!, req.body)
+        res.status(code).json(body)
+      } catch (error) {
+        res.status(500).json({ error: errorMessageOf(error), success: false })
+      }
+    },
+  )
+
+  router.get<ParamsDictionary, StatusResponse | BaseResponse>(
+    `/${name}/status`,
+    authMiddleware,
+    async (req, res) => {
+      try {
+        res.json(await handlers.status(req.user!))
+      } catch (error) {
+        res.status(500).json({ error: errorMessageOf(error), success: false })
+      }
+    },
+  )
+
+  router.delete<ParamsDictionary, SyncResponse>(`/${name}/state`, authMiddleware, async (req, res) => {
+    try {
+      await handlers.reset(req.user!)
+      res.json({ success: true })
+    } catch (error) {
+      res.status(500).json({ error: errorMessageOf(error), success: false })
+    }
+  })
+}
 
 /** Default lookback window for sync-triggered deduction evaluation (30 days). */
 const DEFAULT_SYNC_LOOKBACK_MS = 30 * 86400000
@@ -840,52 +903,25 @@ export const createSyncRouter = (deps: SyncRouterDeps, authMiddleware: AnyMiddle
     }
   })
 
-  router.post<ParamsDictionary, WithingsSyncResponse, SyncWithingsBody>(
-    '/withings',
+  mountProviderSyncRoutes<SyncWithingsBody, WithingsSyncResponse, WithingsSyncStatusResponse>(
+    router,
     authMiddleware,
-    validateBody(syncWithingsBodySchema),
-    async (req, res) => {
-      const user = req.user!
-      const { full_resync, start_date } = req.body
-      try {
+    'withings',
+    {
+      reset: deps.resetWithingsSyncState,
+      start: async (user, { full_resync, start_date }) => {
         const result = await deps.syncWithings(user, {
           fullResync: full_resync,
           startDate: start_date ? new Date(start_date) : undefined,
         })
-        if (!result) return res.status(400).json({ error: 'Withings is not connected', success: false })
-        res.json({ result, success: true })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unknown error'
-        res.status(500).json({ error: message, success: false })
-      }
+        return result
+          ? { body: { result, success: true }, code: 200 }
+          : { body: { error: 'Withings is not connected', success: false }, code: 400 }
+      },
+      status: async (user) => ({ ...(await deps.getWithingsSyncStatus(user)), success: true }),
+      validateStart: validateBody(syncWithingsBodySchema),
     },
   )
-
-  router.get<ParamsDictionary, WithingsSyncStatusResponse>(
-    '/withings/status',
-    authMiddleware,
-    async (req, res) => {
-      const user = req.user!
-      try {
-        const { push, states } = await deps.getWithingsSyncStatus(user)
-        res.json({ push, states, success: true })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unknown error'
-        res.status(500).json({ error: message, success: false })
-      }
-    },
-  )
-
-  router.delete<ParamsDictionary, SyncResponse>('/withings/state', authMiddleware, async (req, res) => {
-    const user = req.user!
-    try {
-      await deps.resetWithingsSyncState(user)
-      res.json({ success: true })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
-      res.status(500).json({ error: message, success: false })
-    }
-  })
 
   router.post<Record<string, never>, HomeAssistantSyncResponse, SyncHomeAssistantBody>(
     '/home-assistant',
@@ -991,82 +1027,44 @@ export const createSyncRouter = (deps: SyncRouterDeps, authMiddleware: AnyMiddle
     }
   })
 
-  router.post<Record<string, never>, DropboxSyncResponse>('/dropbox', authMiddleware, async (req, res) => {
-    if (!deps.startDropboxSync) {
-      return res.status(400).json({ error: 'Dropbox integration is not available', success: false })
-    }
-    try {
-      res.status(202).json({ status: await deps.startDropboxSync(req.user!), success: true })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
-      res.status(500).json({ error: message, success: false })
-    }
-  })
-
-  router.get<Record<string, never>, DropboxSyncStatusResponse>(
-    '/dropbox/status',
+  mountProviderSyncRoutes<unknown, DropboxSyncResponse, DropboxSyncStatusResponse>(
+    router,
     authMiddleware,
-    async (req, res) => {
-      try {
-        const states = deps.getDropboxSyncStates ? await deps.getDropboxSyncStates(req.user!) : []
-        res.json({ states, success: true })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unknown error'
-        res.status(500).json({ error: message, success: false })
-      }
+    'dropbox',
+    {
+      reset: async (user) => deps.resetDropboxSyncState?.(user),
+      start: async (user) =>
+        deps.startDropboxSync
+          ? { body: { status: await deps.startDropboxSync(user), success: true }, code: 202 }
+          : { body: { error: 'Dropbox integration is not available', success: false }, code: 400 },
+      status: async (user) => ({
+        states: deps.getDropboxSyncStates ? await deps.getDropboxSyncStates(user) : [],
+        success: true,
+      }),
     },
   )
 
-  router.delete<Record<string, never>, SyncResponse>('/dropbox/state', authMiddleware, async (req, res) => {
-    try {
-      await deps.resetDropboxSyncState?.(req.user!)
-      res.json({ success: true })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
-      res.status(500).json({ error: message, success: false })
-    }
-  })
-
-  router.post<Record<string, never>, WahooSyncResponse>('/wahoo', authMiddleware, async (req, res) => {
-    if (!deps.startWahooSync) {
-      return res.status(400).json({ error: 'Wahoo integration is not available', success: false })
-    }
-    try {
-      res.status(202).json({ status: await deps.startWahooSync(req.user!), success: true })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
-      res.status(500).json({ error: message, success: false })
-    }
-  })
-
-  router.get<Record<string, never>, WahooSyncStatusResponse>(
-    '/wahoo/status',
+  mountProviderSyncRoutes<unknown, WahooSyncResponse, WahooSyncStatusResponse>(
+    router,
     authMiddleware,
-    async (req, res) => {
-      try {
-        const states = deps.getWahooSyncStates ? await deps.getWahooSyncStates(req.user!) : []
-        const history = await deps.getWahooHistory?.(req.user!)
-        res.json({
+    'wahoo',
+    {
+      reset: async (user) => deps.resetWahooSyncState?.(user),
+      start: async (user) =>
+        deps.startWahooSync
+          ? { body: { status: await deps.startWahooSync(user), success: true }, code: 202 }
+          : { body: { error: 'Wahoo integration is not available', success: false }, code: 400 },
+      status: async (user) => {
+        const states = deps.getWahooSyncStates ? await deps.getWahooSyncStates(user) : []
+        const history = await deps.getWahooHistory?.(user)
+        return {
           states,
           success: true,
           ...(history ? { history_complete: history.complete, history_next_page: history.next_page } : {}),
-        })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unknown error'
-        res.status(500).json({ error: message, success: false })
-      }
+        }
+      },
     },
   )
-
-  router.delete<Record<string, never>, SyncResponse>('/wahoo/state', authMiddleware, async (req, res) => {
-    try {
-      await deps.resetWahooSyncState?.(req.user!)
-      res.json({ success: true })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
-      res.status(500).json({ error: message, success: false })
-    }
-  })
 
   // Get pending outbound sync entries for the Android app to write to Health Connect
   router.get<ParamsDictionary, OutboundSyncResponse>('/outbound', authMiddleware, async (req, res) => {

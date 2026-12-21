@@ -8,11 +8,11 @@
 import type { BaseResponse, WahooWebhookBody, WebhookOk } from '@aurboda/api-spec'
 
 import { wahooWebhookBodySchema } from '@aurboda/api-spec'
-import { createHash, timingSafeEqual } from 'node:crypto'
 
 import type { WahooWebhookImportOutcome, WahooWebhookWorkout } from './sync.ts'
 
 import { auditInfo, auditWarn } from '../../services/audit-log.ts'
+import { constantTimeEqual } from '../../services/constant-time.ts'
 import { type TypedRouter, typedRouter } from '../../typed-router.ts'
 
 const WORKOUT_SUMMARY = 'workout_summary'
@@ -31,11 +31,8 @@ export interface WahooWebhookRouterDeps {
   logWarn?: (message: string) => void
 }
 
-const digest = (value: string) => createHash('sha256').update(value).digest()
-
-/** Compares digests, so neither the token's content nor its length shows in the timing. */
 export const wahooTokensMatch = (given: unknown, expected: string): boolean =>
-  typeof given === 'string' && timingSafeEqual(digest(given), digest(expected))
+  typeof given === 'string' && constantTimeEqual(given, expected)
 
 const tokenOf = (body: unknown): unknown =>
   body && typeof body === 'object' ? (body as { webhook_token?: unknown }).webhook_token : undefined

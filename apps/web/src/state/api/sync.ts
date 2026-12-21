@@ -145,14 +145,29 @@ export const getGarminOAuthConnectUrl = async (): Promise<string> => {
 
 export type OAuthProvider = 'dropbox' | 'garmin' | 'gravl' | 'oura' | 'strava' | 'wahoo' | 'withings'
 
-const OAUTH_COMPLETE_PATHS: Record<OAuthProvider, string> = {
-  dropbox: '/auth/dropbox/complete',
-  garmin: '/auth/garmin/oauth/complete',
-  gravl: '/auth/gravl/complete',
-  oura: '/auth/oura/complete',
-  strava: '/auth/strava/complete',
-  withings: '/auth/withings/complete',
-  wahoo: '/auth/wahoo/complete',
+/** Where each provider's connect, complete and disconnect routes live. */
+const OAUTH_BASE_PATHS: Record<OAuthProvider, string> = {
+  dropbox: '/auth/dropbox',
+  garmin: '/auth/garmin/oauth',
+  gravl: '/auth/gravl',
+  oura: '/auth/oura',
+  strava: '/auth/strava',
+  wahoo: '/auth/wahoo',
+  withings: '/auth/withings',
+}
+
+/** The provider's authorization page to send the browser to. */
+export const getOAuthConnectUrl = async (provider: OAuthProvider, providerName: string): Promise<string> => {
+  const { token } = auth.value
+  const response = await axios.get<OAuthConnectUrlResponse>(
+    `${API_URL}${OAUTH_BASE_PATHS[provider]}/connect`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+      validateStatus: () => true,
+    },
+  )
+  if (!response.data.url) throw new Error(response.data.error ?? `${providerName} sign-in is not available`)
+  return response.data.url
 }
 
 /** Finishes a sign-in the provider's callback handed to the page, as the signed-in user. */
@@ -163,10 +178,21 @@ export const completeOAuth = async (
 ): Promise<AuthActionResponse> => {
   const { token } = auth.value
   const body: CompleteOAuthBody = { code, state }
-  const response = await axios.post<AuthActionResponse>(`${API_URL}${OAUTH_COMPLETE_PATHS[provider]}`, body, {
-    headers: { Authorization: `Bearer ${token}` },
-    validateStatus: () => true,
-  })
+  const response = await axios.post<AuthActionResponse>(
+    `${API_URL}${OAUTH_BASE_PATHS[provider]}/complete`,
+    body,
+    { headers: { Authorization: `Bearer ${token}` }, validateStatus: () => true },
+  )
+  return response.data
+}
+
+export const disconnectOAuth = async (provider: OAuthProvider): Promise<AuthActionResponse> => {
+  const { token } = auth.value
+  const response = await axios.post<AuthActionResponse>(
+    `${API_URL}${OAUTH_BASE_PATHS[provider]}/disconnect`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
   return response.data
 }
 
@@ -270,25 +296,6 @@ export const fetchGravlSyncStatus = async (): Promise<GravlSyncStatusResponse> =
   return response.data
 }
 
-export const getWithingsConnectUrl = async (): Promise<string> => {
-  const { token } = auth.value
-  const response = await axios.get<OAuthConnectUrlResponse>(`${API_URL}/auth/withings/connect`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!response.data.url) throw new Error(response.data.error ?? 'Withings sign-in is not available')
-  return response.data.url
-}
-
-export const disconnectWithings = async (): Promise<AuthActionResponse> => {
-  const { token } = auth.value
-  const response = await axios.post<AuthActionResponse>(
-    `${API_URL}/auth/withings/disconnect`,
-    {},
-    { headers: { Authorization: `Bearer ${token}` } },
-  )
-  return response.data
-}
-
 export const subscribeWithingsPush = async (): Promise<WithingsPushSubscribeResponse> => {
   const { token } = auth.value
   const response = await axios.post<WithingsPushSubscribeResponse>(
@@ -296,24 +303,6 @@ export const subscribeWithingsPush = async (): Promise<WithingsPushSubscribeResp
     {},
     { headers: { Authorization: `Bearer ${token}` } },
   )
-  return response.data
-}
-
-export const syncWithings = async (fullResync?: boolean): Promise<WithingsSyncResponse> => {
-  const { token } = auth.value
-  const response = await axios.post<WithingsSyncResponse>(
-    `${API_URL}/sync/withings`,
-    { full_resync: fullResync },
-    { headers: { Authorization: `Bearer ${token}` } },
-  )
-  return response.data
-}
-
-export const fetchWithingsSyncStatus = async (): Promise<WithingsSyncStatusResponse> => {
-  const { token } = auth.value
-  const response = await axios.get<WithingsSyncStatusResponse>(`${API_URL}/sync/withings/status`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
   return response.data
 }
 
@@ -359,44 +348,6 @@ export const fetchWeatherSyncStatus = async (): Promise<WeatherSyncStatusRespons
   return response.data
 }
 
-export const getDropboxConnectUrl = async (): Promise<string> => {
-  const { token } = auth.value
-  const response = await axios.get<OAuthConnectUrlResponse>(`${API_URL}/auth/dropbox/connect`, {
-    headers: { Authorization: `Bearer ${token}` },
-    validateStatus: () => true,
-  })
-  if (!response.data.url) throw new Error(response.data.error ?? 'Dropbox sign-in is not available')
-  return response.data.url
-}
-
-export const disconnectDropbox = async (): Promise<AuthActionResponse> => {
-  const { token } = auth.value
-  const response = await axios.post<AuthActionResponse>(
-    `${API_URL}/auth/dropbox/disconnect`,
-    {},
-    { headers: { Authorization: `Bearer ${token}` } },
-  )
-  return response.data
-}
-
-export const syncDropbox = async (): Promise<DropboxSyncResponse> => {
-  const { token } = auth.value
-  const response = await axios.post<DropboxSyncResponse>(
-    `${API_URL}/sync/dropbox`,
-    {},
-    { headers: { Authorization: `Bearer ${token}` } },
-  )
-  return response.data
-}
-
-export const fetchDropboxSyncStatus = async (): Promise<DropboxSyncStatusResponse> => {
-  const { token } = auth.value
-  const response = await axios.get<DropboxSyncStatusResponse>(`${API_URL}/sync/dropbox/status`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  return response.data
-}
-
 export const fetchDropboxFolder = async (): Promise<DropboxFolderResponse> => {
   const { token } = auth.value
   const response = await axios.get<DropboxFolderResponse>(`${API_URL}/dropbox/folder`, {
@@ -414,39 +365,36 @@ export const updateDropboxFolder = async (folderPath: string): Promise<DropboxFo
   return response.data
 }
 
-export const getWahooConnectUrl = async (): Promise<string> => {
+interface ProviderSyncResponses {
+  dropbox: DropboxSyncResponse
+  wahoo: WahooSyncResponse
+  withings: WithingsSyncResponse
+}
+
+interface ProviderSyncStatusResponses {
+  dropbox: DropboxSyncStatusResponse
+  wahoo: WahooSyncStatusResponse
+  withings: WithingsSyncStatusResponse
+}
+
+export type SyncProvider = keyof ProviderSyncResponses
+
+export const syncProvider = async <P extends SyncProvider>(
+  provider: P,
+  body: { full_resync?: boolean } = {},
+): Promise<ProviderSyncResponses[P]> => {
   const { token } = auth.value
-  const response = await axios.get<OAuthConnectUrlResponse>(`${API_URL}/auth/wahoo/connect`, {
+  const response = await axios.post<ProviderSyncResponses[P]>(`${API_URL}/sync/${provider}`, body, {
     headers: { Authorization: `Bearer ${token}` },
-    validateStatus: () => true,
   })
-  if (!response.data.url) throw new Error(response.data.error ?? 'Wahoo sign-in is not available')
-  return response.data.url
-}
-
-export const disconnectWahoo = async (): Promise<AuthActionResponse> => {
-  const { token } = auth.value
-  const response = await axios.post<AuthActionResponse>(
-    `${API_URL}/auth/wahoo/disconnect`,
-    {},
-    { headers: { Authorization: `Bearer ${token}` } },
-  )
   return response.data
 }
 
-export const syncWahoo = async (): Promise<WahooSyncResponse> => {
+export const fetchProviderSyncStatus = async <P extends SyncProvider>(
+  provider: P,
+): Promise<ProviderSyncStatusResponses[P]> => {
   const { token } = auth.value
-  const response = await axios.post<WahooSyncResponse>(
-    `${API_URL}/sync/wahoo`,
-    {},
-    { headers: { Authorization: `Bearer ${token}` } },
-  )
-  return response.data
-}
-
-export const fetchWahooSyncStatus = async (): Promise<WahooSyncStatusResponse> => {
-  const { token } = auth.value
-  const response = await axios.get<WahooSyncStatusResponse>(`${API_URL}/sync/wahoo/status`, {
+  const response = await axios.get<ProviderSyncStatusResponses[P]>(`${API_URL}/sync/${provider}/status`, {
     headers: { Authorization: `Bearer ${token}` },
   })
   return response.data

@@ -322,6 +322,7 @@ import {
   notifyAdminsOfUnfinishedSignup,
   setNotificationPushEnqueuer,
 } from './services/notifications.ts'
+import { appCredentialsFromSettings } from './services/oauth-app-settings.ts'
 import {
   ensureDefaultOfficialFeed,
   officialRemoteHandles,
@@ -610,25 +611,9 @@ const main = async () => {
   }
   const gravl = gravlClient(getGravlCredentials, apiBaseUrl)
 
-  const getDropboxCredentials = async () => {
-    const appKey = await centralDb.getServerSetting('dropbox_app_key')
-    const appSecret = await centralDb.getServerSetting('dropbox_app_secret')
-    return appKey && appSecret ? { appKey, appSecret } : null
-  }
-  const dropbox = dropboxClient(getDropboxCredentials, apiBaseUrl)
-
-  const getWithingsCredentials = async () => {
-    const clientId = await centralDb.getServerSetting('withings_client_id')
-    const clientSecret = await centralDb.getServerSetting('withings_client_secret')
-    return clientId && clientSecret ? { clientId, clientSecret } : null
-  }
-  const withings = withingsClient(getWithingsCredentials, apiBaseUrl)
-  const getWahooCredentials = async () => {
-    const clientId = await centralDb.getServerSetting('wahoo_client_id')
-    const clientSecret = await centralDb.getServerSetting('wahoo_client_secret')
-    return clientId && clientSecret ? { clientId, clientSecret } : null
-  }
-  const wahoo = wahooClient(getWahooCredentials, apiBaseUrl, {
+  const dropbox = dropboxClient(appCredentialsFromSettings(centralDb, 'dropbox'), apiBaseUrl)
+  const withings = withingsClient(appCredentialsFromSettings(centralDb, 'withings'), apiBaseUrl)
+  const wahoo = wahooClient(appCredentialsFromSettings(centralDb, 'wahoo'), apiBaseUrl, {
     onUserAuthenticated: (wahooUserId, username) => centralDb.upsertWahooUserMapping(wahooUserId, username),
   })
 

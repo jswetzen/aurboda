@@ -14,7 +14,7 @@ import {
 } from './client.ts'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
-const CREDENTIALS = { appKey: 'app-key', appSecret: 'app-secret' }
+const CREDENTIALS = { clientId: 'app-key', clientSecret: 'app-secret' }
 
 interface Call {
   url: string

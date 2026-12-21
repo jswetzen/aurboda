@@ -3,123 +3,28 @@ import type { ProviderSyncStatus } from '@aurboda/api-spec'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'preact/hooks'
 
-import {
-  completeOAuth,
-  disconnectDropbox,
-  fetchDropboxFolder,
-  fetchDropboxSyncStatus,
-  fetchUserSettings,
-  getDropboxConnectUrl,
-  syncDropbox,
-  updateDropboxFolder,
-} from '../../state/api'
-import { auth } from '../../state/auth'
-import { dropboxFolderError, dropboxSyncStartText } from './dropbox'
-import { callbackErrorText, useOAuthCompletion } from './oauthReturn'
+import { fetchDropboxFolder, syncProvider, updateDropboxFolder } from '../../state/api'
+import { dropboxFolderError } from './dropbox'
+import { OAuthConnectionSection } from './OAuthConnectionSection'
+import { syncStartText, syncStatusQueryKey } from './oauthSource'
 import {
   type DataTypeItem,
   DataTypesList,
   LoginRequiredToFinish,
-  OAuthFinishLines,
   type SaveStatus,
   SaveStatusIndicator,
   StatusBanner,
   SyncIntervalField,
   SyncStatusBar,
 } from './shared'
-import { invalidateSourceQueries } from './sourceQueries'
+import { useOAuthSource } from './useOAuthSource'
 import './style.css'
-import { refetchWhileSyncing } from './syncPolling'
 
 const DATA_TYPES: DataTypeItem[] = [
   { label: 'Activities from FIT, GPX and TCX files (gzipped or not) in one folder and its subfolders' },
   { label: 'Heart rate, cadence, power, speed and elevation samples' },
   { label: 'GPS routes and locations' },
 ]
-
-const completeDropbox = (code: string, state: string) => completeOAuth('dropbox', code, state)
-
-function DropboxConnection({
-  isConnected,
-  isConfigured,
-  accountEmail,
-  onChanged,
-}: {
-  isConnected: boolean
-  isConfigured: boolean
-  accountEmail: string | undefined
-  onChanged: () => Promise<void>
-}) {
-  const [error, setError] = useState<string | null>(() => callbackErrorText('Dropbox'))
-  const [disconnecting, setDisconnecting] = useState(false)
-  const finishing = useOAuthCompletion({
-    complete: completeDropbox,
-    onChanged,
-    provider: 'dropbox',
-    providerName: 'Dropbox',
-    setError,
-  })
-
-  const handleConnect = useCallback(async () => {
-    try {
-      window.location.href = await getDropboxConnectUrl()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start the Dropbox connection')
-    }
-  }, [])
-
-  const handleDisconnect = useCallback(async () => {
-    setDisconnecting(true)
-    try {
-      await disconnectDropbox()
-      await onChanged()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to disconnect')
-    } finally {
-      setDisconnecting(false)
-    }
-  }, [onChanged])
-
-  return (
-    <section class="settings-section">
-      <h2>Connection</h2>
-      {isConnected ? (
-        <div class="garmin-connected-actions">
-          <p class="connected-status">Connected{accountEmail ? ` as ${accountEmail}` : ''}</p>
-          <button
-            type="button"
-            class="connect-button disconnect-button"
-            disabled={disconnecting}
-            onClick={handleDisconnect}
-          >
-            {disconnecting ? 'Disconnecting...' : 'Disconnect'}
-          </button>
-        </div>
-      ) : !isConfigured ? (
-        <>
-          <button type="button" class="connect-button" disabled>
-            Connect Dropbox
-          </button>
-          <p class="field-description warning">
-            Dropbox is not configured on the server. Ask your administrator to set the Dropbox app key and
-            secret in server settings.
-          </p>
-        </>
-      ) : (
-        <>
-          <button type="button" class="connect-button" onClick={handleConnect}>
-            Connect Dropbox
-          </button>
-          <p class="field-description">
-            You will be redirected to Dropbox to let Aurboda read your files. Aurboda only reads the folder
-            you choose below, and never writes to your Dropbox.
-          </p>
-        </>
-      )}
-      <OAuthFinishLines error={error} finishing={finishing} providerName="Dropbox" />
-    </section>
-  )
-}
 
 function DropboxFolderField({ folderPath }: { folderPath: string }) {
   const queryClient = useQueryClient()
@@ -179,9 +84,9 @@ function DropboxSyncSection({
 
   const handleSyncNow = useCallback(async () => {
     setMessage(null)
-    const response = await syncDropbox()
-    setMessage(dropboxSyncStartText(response.status))
-    await queryClient.invalidateQueries({ queryKey: ['dropboxSyncStatus'] })
+    const response = await syncProvider('dropbox')
+    setMessage(syncStartText(response.status, 'Dropbox'))
+    await queryClient.invalidateQueries({ queryKey: syncStatusQueryKey('dropbox') })
   }, [queryClient])
 
   return (
@@ -197,35 +102,20 @@ function DropboxSyncSection({
 }
 
 export function DropboxSource() {
-  const isLoggedIn = auth.value.token
   const queryClient = useQueryClient()
-
-  const { data: userSettings, isLoading } = useQuery({
-    enabled: !!isLoggedIn,
-    queryFn: fetchUserSettings,
-    queryKey: ['userSettings'],
-  })
-  const isConnected = userSettings?.dropbox_connected ?? false
-  const isConfigured = userSettings?.dropbox_configured ?? false
+  const { isConfigured, isConnected, isLoading, isLoggedIn, refresh, syncStatus, syncStatusLoading } =
+    useOAuthSource('dropbox')
 
   const { data: folder } = useQuery({
-    enabled: !!isLoggedIn,
+    enabled: isLoggedIn,
     queryFn: fetchDropboxFolder,
     queryKey: ['dropboxFolder'],
   })
 
-  const { data: syncStatusData, isLoading: syncStatusLoading } = useQuery({
-    enabled: !!isLoggedIn && isConnected,
-    queryFn: fetchDropboxSyncStatus,
-    queryKey: ['dropboxSyncStatus'],
-    refetchInterval: (query) => refetchWhileSyncing(query.state.data),
-  })
-
-  const refresh = useCallback(async () => {
-    await invalidateSourceQueries(queryClient)
+  const refreshWithFolder = useCallback(async () => {
+    await refresh()
     await queryClient.invalidateQueries({ queryKey: ['dropboxFolder'] })
-    await queryClient.invalidateQueries({ queryKey: ['dropboxSyncStatus'] })
-  }, [queryClient])
+  }, [queryClient, refresh])
 
   if (!isLoggedIn) return <LoginRequiredToFinish provider="dropbox" providerName="Dropbox" />
 
@@ -268,18 +158,22 @@ export function DropboxSource() {
         </div>
 
         {isConnected && (
-          <DropboxSyncSection syncStates={syncStatusData?.states} syncStatusLoading={syncStatusLoading} />
+          <DropboxSyncSection syncStates={syncStatus?.states} syncStatusLoading={syncStatusLoading} />
         )}
 
         {isLoading ? (
           <div class="loading">Loading...</div>
         ) : (
           <>
-            <DropboxConnection
-              accountEmail={folder?.account_email}
+            <OAuthConnectionSection
+              provider="dropbox"
+              providerName="Dropbox"
               isConfigured={isConfigured}
               isConnected={isConnected}
-              onChanged={refresh}
+              onChanged={refreshWithFolder}
+              connectedText={`Connected${folder?.account_email ? ` as ${folder.account_email}` : ''}`}
+              notConfiguredText="Dropbox is not configured on the server. Ask your administrator to set the Dropbox app key and secret in server settings."
+              connectDescription="You will be redirected to Dropbox to let Aurboda read your files. Aurboda only reads the folder you choose below, and never writes to your Dropbox."
             />
             {folder && <DropboxFolderField folderPath={folder.folder_path} />}
             <SyncIntervalField provider="dropbox" />

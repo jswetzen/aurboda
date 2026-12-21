@@ -1,30 +1,21 @@
-import type { ProviderSyncStatus, UserSettingsResponse, WithingsPushStatus } from '@aurboda/api-spec'
+import type { ProviderSyncStatus, WithingsPushStatus } from '@aurboda/api-spec'
 
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'preact/hooks'
 
-import {
-  completeOAuth,
-  disconnectWithings,
-  fetchUserSettings,
-  fetchWithingsSyncStatus,
-  getWithingsConnectUrl,
-  subscribeWithingsPush,
-  syncWithings,
-} from '../../state/api'
-import { auth } from '../../state/auth'
-import { callbackErrorText, useOAuthCompletion } from './oauthReturn'
+import { subscribeWithingsPush, syncProvider } from '../../state/api'
+import { OAuthConnectionSection } from './OAuthConnectionSection'
+import { syncStatusQueryKey } from './oauthSource'
 import {
   type DataTypeItem,
   DataTypesList,
   LoginRequiredToFinish,
-  OAuthFinishLines,
   StaleAlertField,
   StatusBanner,
   SyncIntervalField,
   SyncStatusBar,
 } from './shared'
-import { invalidateSourceQueries } from './sourceQueries'
+import { useOAuthSource } from './useOAuthSource'
 import './style.css'
 
 const DATA_TYPES: DataTypeItem[] = [
@@ -39,8 +30,6 @@ const DATA_TYPES: DataTypeItem[] = [
 ]
 
 const WITHINGS_DEFAULT_INTERVAL_MINUTES = 60
-
-const completeWithings = (code: string, state: string) => completeOAuth('withings', code, state)
 
 const DISCONNECT_CONFIRMATION =
   'Disconnect Withings? Aurboda cancels its notifications, forgets the authorization and stops syncing; you will need to connect again to resume. Data already synced is kept.'
@@ -65,7 +54,7 @@ function WithingsPush({ push }: { push: WithingsPushStatus | undefined }) {
       setError(err instanceof Error ? err.message : 'Subscription failed')
     } finally {
       setRetrying(false)
-      await queryClient.invalidateQueries({ queryKey: ['withingsSyncStatus'] })
+      await queryClient.invalidateQueries({ queryKey: syncStatusQueryKey('withings') })
     }
   }, [queryClient])
 
@@ -90,56 +79,35 @@ function WithingsPush({ push }: { push: WithingsPushStatus | undefined }) {
 }
 
 function WithingsConnection({
-  userSettings,
+  isConnected,
+  isConfigured,
+  onChanged,
   syncStates,
   syncStatusLoading,
   push,
 }: {
-  userSettings: UserSettingsResponse
+  isConnected: boolean
+  isConfigured: boolean
+  onChanged: () => Promise<void>
   syncStates: ProviderSyncStatus[] | undefined
   syncStatusLoading: boolean
   push: WithingsPushStatus | undefined
 }) {
   const queryClient = useQueryClient()
-  const isConnected = userSettings.withings_connected ?? false
 
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle')
   const [syncMessage, setSyncMessage] = useState<string>('')
-  const [disconnecting, setDisconnecting] = useState(false)
-  const [connectError, setConnectError] = useState<string | null>(() => callbackErrorText('Withings'))
-
-  const refreshConnection = useCallback(async () => {
-    await invalidateSourceQueries(queryClient)
-    await queryClient.invalidateQueries({ queryKey: ['withingsSyncStatus'] })
-  }, [queryClient])
-
-  const finishing = useOAuthCompletion({
-    complete: completeWithings,
-    onChanged: refreshConnection,
-    provider: 'withings',
-    providerName: 'Withings',
-    setError: setConnectError,
-  })
-
-  const handleConnect = useCallback(async () => {
-    try {
-      window.location.href = await getWithingsConnectUrl()
-    } catch (err) {
-      setSyncStatus('error')
-      setSyncMessage(err instanceof Error ? err.message : 'Failed to start Withings connection')
-    }
-  }, [])
 
   const handleSyncNow = useCallback(async () => {
-    await syncWithings(false)
-    await queryClient.invalidateQueries({ queryKey: ['withingsSyncStatus'] })
+    await syncProvider('withings', { full_resync: false })
+    await queryClient.invalidateQueries({ queryKey: syncStatusQueryKey('withings') })
   }, [queryClient])
 
   const handleFullResync = useCallback(async () => {
     setSyncStatus('syncing')
     setSyncMessage('')
     try {
-      const response = await syncWithings(true)
+      const response = await syncProvider('withings', { full_resync: true })
       if (response.result?.status === 'success') {
         setSyncStatus('done')
         setSyncMessage(
@@ -156,20 +124,6 @@ function WithingsConnection({
     }
   }, [queryClient])
 
-  const handleDisconnect = useCallback(async () => {
-    if (!confirm(DISCONNECT_CONFIRMATION)) return
-    setDisconnecting(true)
-    try {
-      await disconnectWithings()
-      await refreshConnection()
-    } catch (err) {
-      setSyncStatus('error')
-      setSyncMessage(err instanceof Error ? err.message : 'Disconnect failed')
-    } finally {
-      setDisconnecting(false)
-    }
-  }, [refreshConnection])
-
   return (
     <>
       <StatusBanner
@@ -181,54 +135,28 @@ function WithingsConnection({
         <SyncStatusBar states={syncStates} isLoading={syncStatusLoading} onSyncNow={handleSyncNow} />
       )}
 
-      <section class="settings-section">
-        <h2>Connection</h2>
-
-        {isConnected ? (
-          <div class="oura-connected-row">
-            <p class="connected-status">Connected</p>
-            <button
-              type="button"
-              class="connect-button oura-resync-button"
-              disabled={syncStatus === 'syncing'}
-              onClick={handleFullResync}
-            >
-              {syncStatus === 'syncing' ? 'Syncing...' : 'Full Re-sync'}
-            </button>
-            <button
-              type="button"
-              class="connect-button disconnect-button"
-              disabled={disconnecting}
-              onClick={handleDisconnect}
-            >
-              {disconnecting ? 'Disconnecting...' : 'Disconnect'}
-            </button>
-            {syncMessage && <span class={`oura-sync-message ${syncStatus}`}>{syncMessage}</span>}
-          </div>
-        ) : userSettings.withings_configured === false ? (
-          <>
-            <button type="button" class="connect-button" disabled>
-              Connect Withings
-            </button>
-            <p class="field-description warning">
-              Withings OAuth is not configured on the server. Ask your administrator to set the Withings
-              Client ID and Client Secret in Admin Settings.
-            </p>
-          </>
-        ) : (
-          <>
-            <button type="button" class="connect-button" onClick={handleConnect}>
-              Connect Withings
-            </button>
-            <p class="field-description">
-              Click to authorize Aurboda to read your Withings measurements. You will be redirected to
-              Withings to grant permission.
-            </p>
-            {syncStatus === 'error' && syncMessage && <p class="field-description warning">{syncMessage}</p>}
-          </>
-        )}
-        <OAuthFinishLines error={connectError} finishing={finishing} providerName="Withings" />
-      </section>
+      <OAuthConnectionSection
+        provider="withings"
+        providerName="Withings"
+        isConfigured={isConfigured}
+        isConnected={isConnected}
+        onChanged={onChanged}
+        confirmDisconnect={DISCONNECT_CONFIRMATION}
+        notConfiguredText="Withings OAuth is not configured on the server. Ask your administrator to set the Withings Client ID and Client Secret in Admin Settings."
+        connectDescription="Click to authorize Aurboda to read your Withings measurements. You will be redirected to Withings to grant permission."
+        connectedActions={
+          <button
+            type="button"
+            class="connect-button"
+            disabled={syncStatus === 'syncing'}
+            onClick={handleFullResync}
+          >
+            {syncStatus === 'syncing' ? 'Syncing...' : 'Full Re-sync'}
+          </button>
+        }
+      >
+        {syncMessage && <p class={`garmin-sync-message ${syncStatus}`}>{syncMessage}</p>}
+      </OAuthConnectionSection>
       {isConnected && <WithingsPush push={push} />}
       <SyncIntervalField provider="withings" defaultMinutes={WITHINGS_DEFAULT_INTERVAL_MINUTES} />
       <StaleAlertField sourceId="withings" />
@@ -237,21 +165,16 @@ function WithingsConnection({
 }
 
 export function WithingsSource() {
-  const isLoggedIn = auth.value.token
-
-  const { data: userSettings, isLoading } = useQuery({
-    enabled: !!isLoggedIn,
-    queryFn: fetchUserSettings,
-    queryKey: ['userSettings'],
-  })
-
-  const isConnected = userSettings?.withings_connected ?? false
-
-  const { data: syncStatusData, isLoading: syncStatusLoading } = useQuery({
-    enabled: !!isLoggedIn && isConnected,
-    queryFn: fetchWithingsSyncStatus,
-    queryKey: ['withingsSyncStatus'],
-  })
+  const {
+    isConfigured,
+    isConnected,
+    isLoading,
+    isLoggedIn,
+    refresh,
+    syncStatus,
+    syncStatusLoading,
+    userSettings,
+  } = useOAuthSource('withings')
 
   if (!isLoggedIn) return <LoginRequiredToFinish provider="withings" providerName="Withings" />
 
@@ -287,10 +210,12 @@ export function WithingsSource() {
           <div class="loading">Loading...</div>
         ) : userSettings ? (
           <WithingsConnection
-            userSettings={userSettings}
-            syncStates={syncStatusData?.states}
+            isConfigured={isConfigured}
+            isConnected={isConnected}
+            onChanged={refresh}
+            syncStates={syncStatus?.states}
             syncStatusLoading={syncStatusLoading}
-            push={syncStatusData?.push}
+            push={syncStatus?.push}
           />
         ) : null}
 

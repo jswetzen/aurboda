@@ -9,6 +9,7 @@
 import { type WebhookOk, type WithingsNotifyBody, withingsNotifyBodySchema } from '@aurboda/api-spec'
 
 import { auditError, auditInfo } from '../../services/audit-log.ts'
+import { keyedDebouncer } from '../../services/keyed-debouncer.ts'
 import { type TypedRouter, typedRouter } from '../../typed-router.ts'
 
 const DEBOUNCE_MS = 5000
@@ -33,12 +34,6 @@ export interface WithingsWebhookRouterDeps {
 
 export type WithingsWebhookRouter = TypedRouter & { clearPendingWebhookSyncs: () => void }
 
-interface Pending {
-  timeout: NodeJS.Timeout
-  firstAt: number
-  window?: { start: Date; end: Date }
-}
-
 const joinWindows = (
   a: { start: Date; end: Date } | undefined,
   b: { start: Date; end: Date } | undefined,
@@ -59,58 +54,42 @@ export const createWithingsWebhookRouter = (deps: WithingsWebhookRouterDeps): Wi
   const maxWaitMs = deps.maxWaitMs ?? MAX_WAIT_MS
   const minSyncIntervalMs = deps.minSyncIntervalMs ?? MIN_SYNC_INTERVAL_MS
   const now = deps.now ?? Date.now
-  const pending = new Map<string, Pending>()
-  const lastRunAt = new Map<string, number>()
-
-  const schedule = (
-    key: string,
-    run: (window?: { start: Date; end: Date }) => Promise<void>,
-    options: { window?: { start: Date; end: Date }; minIntervalMs?: number } = {},
-  ): void => {
-    const existing = pending.get(key)
-    if (existing) clearTimeout(existing.timeout)
-    const at = now()
-    const firstAt = existing?.firstAt ?? at
-    const merged = joinWindows(existing?.window, options.window)
-    const notBefore = (lastRunAt.get(key) ?? -Infinity) + (options.minIntervalMs ?? 0)
-    const due = Math.max(Math.min(at + debounceMs, firstAt + maxWaitMs), notBefore)
-    const timeout = setTimeout(() => {
-      pending.delete(key)
-      lastRunAt.set(key, now())
-      void run(merged)
-    }, due - at)
-    pending.set(key, { firstAt, timeout, window: merged })
-  }
-
-  const scheduleSync = (username: string, window?: { start: Date; end: Date }): void =>
-    schedule(
-      `${username}:sync`,
-      async (merged) => {
+  const syncs = keyedDebouncer<{ start: Date; end: Date } | undefined>({
+    maxWaitMs,
+    merge: joinWindows,
+    minIntervalMs: minSyncIntervalMs,
+    ms: debounceMs,
+    now,
+    run: (username, window) => {
+      void (async () => {
         try {
           await info(username, 'sync', 'Withings notification: syncing')
-          await deps.syncWithingsForUser(username, merged)
+          await deps.syncWithingsForUser(username, window)
         } catch (failure) {
           await error(username, 'sync', 'Notification-triggered Withings sync failed', {
             error: String(failure),
           })
         }
-      },
-      { minIntervalMs: minSyncIntervalMs, window },
-    )
+      })()
+    },
+  })
 
-  const scheduleGrantCheck = (username: string): void =>
-    schedule(`${username}:grant`, async () => {
-      try {
-        await deps.verifyWithingsGrant(username)
-      } catch (failure) {
-        await error(username, 'auth', 'Withings grant check failed', { error: String(failure) })
-      }
-    })
+  const grantChecks = keyedDebouncer<undefined>({
+    maxWaitMs,
+    ms: debounceMs,
+    now,
+    run: (username) => {
+      void deps
+        .verifyWithingsGrant(username)
+        .catch((failure) =>
+          error(username, 'auth', 'Withings grant check failed', { error: String(failure) }),
+        )
+    },
+  })
 
   router.clearPendingWebhookSyncs = (): void => {
-    for (const { timeout } of pending.values()) clearTimeout(timeout)
-    pending.clear()
-    lastRunAt.clear()
+    syncs.clear()
+    grantChecks.clear()
   }
 
   router.get<Record<string, never>, WebhookOk>('/', (_req, res) => {
@@ -133,14 +112,14 @@ export const createWithingsWebhookRouter = (deps: WithingsWebhookRouterDeps): Wi
         return
       }
       if (appli === PROFILE_APPLI) {
-        if (action === 'unlink' || action === 'delete') scheduleGrantCheck(username)
+        if (action === 'unlink' || action === 'delete') grantChecks.schedule(username, undefined)
         return
       }
       const window =
         startdate !== undefined && enddate !== undefined && startdate <= enddate
           ? { end: new Date(enddate * 1000), start: new Date(startdate * 1000) }
           : undefined
-      scheduleSync(username, window)
+      syncs.schedule(username, window)
     } catch (failure) {
       console.error('Withings notification could not be handled:', failure)
     }

@@ -277,7 +277,6 @@ export interface CentralDb
   upsertWahooUserMapping: (wahooUserId: string, username: string) => Promise<void>
   getUsernameByWahooUserId: (wahooUserId: string) => Promise<string | null>
   getWahooUserIdByUsername: (username: string) => Promise<string | null>
-  deleteWahooUserMapping: (wahooUserId: string) => Promise<boolean>
   deleteWahooUserMappingByUsername: (username: string) => Promise<boolean>
   createOAuthClient: (client: Omit<OAuthClient, 'created_at'>) => Promise<void>
   getOAuthClient: (clientId: string) => Promise<OAuthClient | null>
@@ -461,8 +460,55 @@ const CREATE_WEBAUTHN_USER_HANDLES_TABLE = `
   )
 `
 
+/**
+ * A provider's `<provider>_user_mappings` table, which maps its user id to an Aurboda user so webhook events find
+ * them. A user has at most one mapping: storing a new one drops the old.
+ */
+export const externalUserMappings = (
+  deps: CentralDbDeps,
+  table: `${string}_user_mappings`,
+  idColumn: `${string}_user_id`,
+) => ({
+  upsert: async (externalId: string, username: string): Promise<void> =>
+    deps.withTransaction(async (tx) => {
+      await tx.query(`DELETE FROM ${table} WHERE username = $1 AND ${idColumn} <> $2`, [username, externalId])
+      await tx.query(
+        `INSERT INTO ${table} (${idColumn}, username, updated_at)
+         VALUES ($1, $2, NOW())
+         ON CONFLICT (${idColumn}) DO UPDATE SET username = $2, updated_at = NOW()`,
+        [externalId, username],
+      )
+    }),
+
+  getUsername: async (externalId: string): Promise<string | null> => {
+    const client = await deps.getClient()
+    const result = await client.query<{ username: string }>(
+      `SELECT username FROM ${table} WHERE ${idColumn} = $1`,
+      [externalId],
+    )
+    return result.rows[0]?.username ?? null
+  },
+
+  getExternalId: async (username: string): Promise<string | null> => {
+    const client = await deps.getClient()
+    const result = await client.query<{ external_id: string }>(
+      `SELECT ${idColumn} AS external_id FROM ${table} WHERE username = $1`,
+      [username],
+    )
+    return result.rows[0]?.external_id ?? null
+  },
+
+  deleteByUsername: async (username: string): Promise<boolean> => {
+    const client = await deps.getClient()
+    const result = await client.query(`DELETE FROM ${table} WHERE username = $1`, [username])
+    return (result.rowCount ?? 0) > 0
+  },
+})
+
 export const createCentralDb = (deps: CentralDbDeps): CentralDb => {
   const { getClient } = deps
+  const withingsMappings = externalUserMappings(deps, 'withings_user_mappings', 'withings_user_id')
+  const wahooMappings = externalUserMappings(deps, 'wahoo_user_mappings', 'wahoo_user_id')
 
   return {
     addAdmin: async (username: string): Promise<void> => {
@@ -837,80 +883,14 @@ export const createCentralDb = (deps: CentralDbDeps): CentralDb => {
       return (result.rowCount ?? 0) > 0
     },
 
-    upsertWithingsUserMapping: async (withingsUserId: string, username: string): Promise<void> =>
-      deps.withTransaction(async (tx) => {
-        await tx.query('DELETE FROM withings_user_mappings WHERE username = $1 AND withings_user_id <> $2', [
-          username,
-          withingsUserId,
-        ])
-        await tx.query(
-          `INSERT INTO withings_user_mappings (withings_user_id, username, updated_at)
-           VALUES ($1, $2, NOW())
-           ON CONFLICT (withings_user_id) DO UPDATE SET username = $2, updated_at = NOW()`,
-          [withingsUserId, username],
-        )
-      }),
+    upsertWithingsUserMapping: withingsMappings.upsert,
+    getUsernameByWithingsUserId: withingsMappings.getUsername,
+    deleteWithingsUserMappingByUsername: withingsMappings.deleteByUsername,
 
-    getUsernameByWithingsUserId: async (withingsUserId: string): Promise<string | null> => {
-      const client = await getClient()
-      const result = await client.query<{ username: string }>(
-        'SELECT username FROM withings_user_mappings WHERE withings_user_id = $1',
-        [withingsUserId],
-      )
-      return result.rows[0]?.username ?? null
-    },
-
-    deleteWithingsUserMappingByUsername: async (username: string): Promise<boolean> => {
-      const client = await getClient()
-      const result = await client.query('DELETE FROM withings_user_mappings WHERE username = $1', [username])
-      return (result.rowCount ?? 0) > 0
-    },
-
-    upsertWahooUserMapping: async (wahooUserId: string, username: string): Promise<void> =>
-      deps.withTransaction(async (tx) => {
-        await tx.query('DELETE FROM wahoo_user_mappings WHERE username = $1 AND wahoo_user_id <> $2', [
-          username,
-          wahooUserId,
-        ])
-        await tx.query(
-          `INSERT INTO wahoo_user_mappings (wahoo_user_id, username, updated_at)
-           VALUES ($1, $2, NOW())
-           ON CONFLICT (wahoo_user_id) DO UPDATE SET username = $2, updated_at = NOW()`,
-          [wahooUserId, username],
-        )
-      }),
-
-    getUsernameByWahooUserId: async (wahooUserId: string): Promise<string | null> => {
-      const client = await getClient()
-      const result = await client.query<{ username: string }>(
-        'SELECT username FROM wahoo_user_mappings WHERE wahoo_user_id = $1',
-        [wahooUserId],
-      )
-      return result.rows[0]?.username ?? null
-    },
-
-    getWahooUserIdByUsername: async (username: string): Promise<string | null> => {
-      const client = await getClient()
-      const result = await client.query<{ wahoo_user_id: string }>(
-        'SELECT wahoo_user_id FROM wahoo_user_mappings WHERE username = $1',
-        [username],
-      )
-      return result.rows[0]?.wahoo_user_id ?? null
-    },
-
-    deleteWahooUserMapping: async (wahooUserId: string): Promise<boolean> => {
-      const client = await getClient()
-      const result = await client.query('DELETE FROM wahoo_user_mappings WHERE wahoo_user_id = $1', [
-        wahooUserId,
-      ])
-      return (result.rowCount ?? 0) > 0
-    },
-
-    deleteWahooUserMappingByUsername: async (username: string): Promise<boolean> => {
-      const client = await getClient()
-      const result = await client.query('DELETE FROM wahoo_user_mappings WHERE username = $1', [username])
-      return (result.rowCount ?? 0) > 0
-    },
+    upsertWahooUserMapping: wahooMappings.upsert,
+    getUsernameByWahooUserId: wahooMappings.getUsername,
+    getWahooUserIdByUsername: wahooMappings.getExternalId,
+    deleteWahooUserMappingByUsername: wahooMappings.deleteByUsername,
 
     upsertOuraWebhookSubscription: async (
       sub: Omit<OuraWebhookSubscription, 'created_at' | 'updated_at'>,

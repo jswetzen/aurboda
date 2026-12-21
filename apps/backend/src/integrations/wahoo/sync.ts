@@ -17,6 +17,7 @@ import type { auditInfo, auditWarn } from '../../services/audit-log.ts'
 import type { WahooAnswer, WahooClient, WahooRateLimit, WahooWorkout, WahooWorkoutPage } from './client.ts'
 
 import { MAX_ACTIVITY_FILE_BYTES } from '../../services/activity-files/parse.ts'
+import { rateLimitedState } from '../../services/sync-hold.ts'
 import { isWahooApiError, WAHOO_PROVIDER, wahooRetryAt } from './client.ts'
 
 export const WAHOO_DATA_TYPE = 'workouts'
@@ -290,9 +291,8 @@ const finishPass = async (pass: Pass): Promise<WahooSyncResult> => {
     user,
     retryAfter
       ? syncState('rate_limited', {
-          error_message: 'Rate limited by the Wahoo API',
+          ...rateLimitedState(retryAfter, 'Rate limited by the Wahoo API'),
           last_sync_time: deps.now(),
-          retry_after: retryAfter,
         })
       : syncState('idle', { last_sync_time: deps.now() }),
   )

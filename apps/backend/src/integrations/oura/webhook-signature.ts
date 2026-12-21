@@ -1,7 +1,9 @@
 import type { IncomingMessage } from 'node:http'
 
 import { json, type RequestHandler } from 'express'
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac } from 'node:crypto'
+
+import { constantTimeEqual } from '../../services/constant-time.ts'
 
 /** How far `x-oura-timestamp` may be from now before a signed event is refused as a replay. */
 export const OURA_SIGNATURE_TOLERANCE_SEC = 15 * 60
@@ -27,11 +29,8 @@ const timestampSeconds = (value: string): number | null => {
 const hmacHex = (secret: string, timestamp: string, payload: Buffer | string): string =>
   createHmac('sha256', secret).update(timestamp).update(payload).digest('hex')
 
-const sameHex = (expected: string, given: string): boolean => {
-  const a = Buffer.from(expected.toLowerCase())
-  const b = Buffer.from(given.toLowerCase())
-  return a.length === b.length && timingSafeEqual(a, b)
-}
+const sameHex = (expected: string, given: string): boolean =>
+  constantTimeEqual(expected.toLowerCase(), given.toLowerCase())
 
 const reserialized = (raw: Buffer): string => {
   try {

@@ -7,7 +7,7 @@
  * fails for a while (429, 5xx, network) ends the pass there, so its page is listed again next time.
  */
 import { archiveImportSourceInfo, classifyArchivePath } from '@aurboda/api-spec'
-import { addMinutes, addSeconds, isFuture } from 'date-fns'
+import { addMinutes, addSeconds } from 'date-fns'
 
 import type { DropboxFolder, SyncState } from '../../db/index.ts'
 import type { ServerSideActivityFileImports } from '../../services/archive-imports/server-side.ts'
@@ -21,6 +21,7 @@ import type {
 } from './client.ts'
 
 import { MAX_ACTIVITY_FILE_BYTES } from '../../services/activity-files/parse.ts'
+import { rateLimitedState } from '../../services/sync-hold.ts'
 import { DROPBOX_PROVIDER, isDropboxApiError } from './client.ts'
 
 export const DROPBOX_DATA_TYPE = 'files'
@@ -82,9 +83,6 @@ const isRateLimit = (error: unknown): error is DropboxApiError =>
 /** A download error that says nothing about the file: trying it again later may well work. */
 const isTransient = (error: unknown): boolean =>
   !isDropboxApiError(error) || error.status === 429 || error.status >= 500
-
-export const isRateLimited = (state: SyncState | null): boolean =>
-  !!state?.retry_after && state.status === 'rate_limited' && isFuture(state.retry_after)
 
 const syncState = (status: SyncState['status'], extra: Partial<SyncState> = {}): SyncState => ({
   data_type: DROPBOX_DATA_TYPE,
@@ -171,13 +169,10 @@ export const syncDropboxFolder = async (user: string, deps: DropboxSyncDeps): Pr
       const retryAfter = error.retry_after_seconds
         ? addSeconds(now, error.retry_after_seconds)
         : addMinutes(now, RATE_LIMIT_FALLBACK_MINUTES)
-      await deps.upsertSyncState(
-        user,
-        syncState('rate_limited', {
-          error_message: 'Rate limited by the Dropbox API',
-          retry_after: retryAfter,
-        }),
-      )
+      await deps.upsertSyncState(user, {
+        ...syncState('rate_limited'),
+        ...rateLimitedState(retryAfter, 'Rate limited by the Dropbox API'),
+      })
       deps.auditInfo(user, 'sync', 'Dropbox rate limit reached; the next sync goes on from here', {
         ...counts,
         retry_after: retryAfter.toISOString(),

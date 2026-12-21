@@ -12,7 +12,7 @@
 
 import type { WithingsSyncResult } from '@aurboda/api-spec'
 
-import { addMinutes, isFuture, max, min, subDays, subMinutes } from 'date-fns'
+import { addMinutes, max, min, subDays, subMinutes } from 'date-fns'
 
 import type { ImportWriteCounts, TimeSeriesPoint } from '../../db/index.ts'
 import type { SyncState } from '../../db/types.ts'
@@ -29,6 +29,7 @@ import {
 import { auditError, auditInfo } from '../../services/audit-log.ts'
 import { triggerCalorieComputation } from '../../services/calorie-computation.ts'
 import { withStaleSyncingAsIdle } from '../../services/stale-syncing.ts'
+import { isRateLimited, rateLimitedState } from '../../services/sync-hold.ts'
 import { isWithingsAuthFailure, isWithingsRateLimit, WITHINGS_PROVIDER } from './client.ts'
 import { WITHINGS_MEASURE_TYPE_IDS, withingsMeasurePoints } from './process.ts'
 
@@ -74,9 +75,6 @@ export const defaultWithingsSyncDeps = (): WithingsSyncDeps => ({
   upsertSyncState,
   writePoints: (user, points) => insertTimeSeriesCounted(user, points),
 })
-
-export const isRateLimited = (state: SyncState | null): boolean =>
-  !!state?.retry_after && state.status === 'rate_limited' && isFuture(state.retry_after)
 
 const unix = (date: Date): number => Math.floor(date.getTime() / 1000)
 
@@ -156,10 +154,8 @@ const recordFailure = async (
     const retryAfter = addMinutes(now, RATE_LIMIT_HOLD_MINUTES)
     await deps.upsertSyncState(user, {
       data_type: WITHINGS_DATA_TYPE,
-      error_message: 'Rate limited by the Withings API',
       provider: WITHINGS_PROVIDER,
-      retry_after: retryAfter,
-      status: 'rate_limited',
+      ...rateLimitedState(retryAfter, 'Rate limited by the Withings API'),
     })
     return { ...counts, retry_after: retryAfter.toISOString(), status: 'rate_limited' }
   }

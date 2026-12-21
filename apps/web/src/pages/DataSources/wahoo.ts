@@ -1,11 +1,4 @@
-import type { ProviderSyncStatus, WahooSyncStart } from '@aurboda/api-spec'
-
-/** The line shown after "Sync now", or null while the pass runs and the status bar says so. */
-export const wahooSyncStartText = (status: WahooSyncStart | undefined): string | null => {
-  if (status === 'already_syncing') return 'A sync is already running.'
-  if (status === 'not_connected') return 'Wahoo is not connected.'
-  return null
-}
+import type { ProviderSyncStatus } from '@aurboda/api-spec'
 
 /** When a pass stopped on Wahoo's rate limit and the hold has not passed: the time the next one may go on. */
 export const wahooHoldUntil = (states: ProviderSyncStatus[] | undefined, now: Date): Date | null => {

@@ -13,7 +13,7 @@ import type { SyncProvider } from './queries/index.ts'
 import type { WahooService } from './wahoo.ts'
 
 import { getAllSyncStates, getOAuthToken, getSyncState } from '../db/index.ts'
-import { DROPBOX_DATA_TYPE, isRateLimited as isDropboxRateLimited } from '../integrations/dropbox/sync.ts'
+import { DROPBOX_DATA_TYPE } from '../integrations/dropbox/sync.ts'
 import {
   type DetailSyncedCallback,
   type TrackWrittenCallback,
@@ -54,7 +54,6 @@ import {
 } from '../integrations/rescuetime/sync.ts'
 import { WAHOO_DATA_TYPE } from '../integrations/wahoo/sync.ts'
 import {
-  isRateLimited as isWithingsRateLimited,
   syncWithingsHistoryStep,
   WITHINGS_DATA_TYPE,
   WITHINGS_DEFAULT_INTERVAL_MINUTES,
@@ -62,6 +61,7 @@ import {
 } from '../integrations/withings/sync.ts'
 import { auditError, auditInfo, auditWarn } from './audit-log.ts'
 import { getSettings } from './settings.ts'
+import { isRateLimited } from './sync-hold.ts'
 import { syncWithingsForUser } from './withings-sync.ts'
 
 export const DEFAULT_SYNC_THRESHOLD_MINUTES = 30
@@ -184,6 +184,30 @@ export function createSyncProvider(config: SyncProviderConfig): SyncProvider {
       return run
     }
 
+  /** A background-sync provider's scheduled pass: connected, not held by a rate limit, and its interval passed. */
+  const syncWhenDue = async (
+    user: string,
+    service:
+      | { isConnected: (user: string) => Promise<boolean>; syncNow: (user: string) => Promise<unknown> }
+      | undefined,
+    source: { provider: SchedulableProvider; dataType: string; label: string; what: string },
+  ): Promise<void> => {
+    if (!service) return
+    try {
+      if (!(await service.isConnected(user))) return
+      const settings = await getSettings(user)
+      const syncState = await getSyncState(user, source.provider, source.dataType)
+      if (isRateLimited(syncState)) return
+      const thresholdTime = subMinutes(new Date(), thresholdFor(settings.sync_intervals, source.provider))
+      if (syncState?.last_sync_time && isBefore(thresholdTime, syncState.last_sync_time)) return
+
+      auditInfo(user, 'sync', `Auto-syncing ${source.what}`)
+      await service.syncNow(user)
+    } catch (error) {
+      auditError(user, 'sync', `Failed to auto-sync ${source.label}`, { error: String(error) })
+    }
+  }
+
   // Fire deduction evaluation over the window a sync just ingested, so rules
   // (activity / screentime / etc. conditions) run on freshly-synced data —
   // closing the same trigger gap the Last.fm path had. Only fires when the sync
@@ -223,40 +247,23 @@ export function createSyncProvider(config: SyncProviderConfig): SyncProvider {
       }
     }),
 
-    syncDropboxIfNeeded: debounced('syncDropboxIfNeeded', async (user: string): Promise<void> => {
-      if (!config.dropbox) return
+    syncDropboxIfNeeded: debounced('syncDropboxIfNeeded', (user: string) =>
+      syncWhenDue(user, config.dropbox, {
+        dataType: DROPBOX_DATA_TYPE,
+        label: 'Dropbox',
+        provider: 'dropbox',
+        what: 'Dropbox activity files',
+      }),
+    ),
 
-      try {
-        if (!(await config.dropbox.isConnected(user))) return
-        const settings = await getSettings(user)
-        const syncState = await getSyncState(user, 'dropbox', DROPBOX_DATA_TYPE)
-        if (isDropboxRateLimited(syncState)) return
-        const thresholdTime = subMinutes(new Date(), thresholdFor(settings.sync_intervals, 'dropbox'))
-        if (syncState?.last_sync_time && isBefore(thresholdTime, syncState.last_sync_time)) return
-
-        auditInfo(user, 'sync', 'Auto-syncing Dropbox activity files')
-        await config.dropbox.syncNow(user)
-      } catch (error) {
-        auditError(user, 'sync', 'Failed to auto-sync Dropbox', { error: String(error) })
-      }
-    }),
-
-    syncWahooIfNeeded: debounced('syncWahooIfNeeded', async (user: string): Promise<void> => {
-      if (!config.wahoo) return
-
-      try {
-        if (!(await config.wahoo.isConnected(user))) return
-        const settings = await getSettings(user)
-        const syncState = await getSyncState(user, 'wahoo', WAHOO_DATA_TYPE)
-        const thresholdTime = subMinutes(new Date(), thresholdFor(settings.sync_intervals, 'wahoo'))
-        if (syncState?.last_sync_time && isBefore(thresholdTime, syncState.last_sync_time)) return
-
-        auditInfo(user, 'sync', 'Auto-syncing Wahoo workouts')
-        await config.wahoo.syncNow(user)
-      } catch (error) {
-        auditError(user, 'sync', 'Failed to auto-sync Wahoo', { error: String(error) })
-      }
-    }),
+    syncWahooIfNeeded: debounced('syncWahooIfNeeded', (user: string) =>
+      syncWhenDue(user, config.wahoo, {
+        dataType: WAHOO_DATA_TYPE,
+        label: 'Wahoo',
+        provider: 'wahoo',
+        what: 'Wahoo workouts',
+      }),
+    ),
 
     syncGarminIfNeeded: debounced(
       'syncGarminIfNeeded',
@@ -496,7 +503,7 @@ export function createSyncProvider(config: SyncProviderConfig): SyncProvider {
         await withings.ensurePush(user)
 
         const syncState = await getSyncState(user, 'withings', WITHINGS_DATA_TYPE)
-        if (isWithingsRateLimited(syncState)) return
+        if (isRateLimited(syncState)) return
 
         const settings = await getSettings(user)
         const interval = Math.max(

@@ -24,14 +24,15 @@ import type { StravaClient } from '../integrations/strava/client.ts'
 import type { WahooClient } from '../integrations/wahoo/client.ts'
 import type { WithingsClient } from '../integrations/withings/client.ts'
 
-import { redactSecret } from '../integrations/garmin/client.ts'
 import { type GarminPersonalClient, GarminKeyRefusedError } from '../integrations/garmin/personal-client.ts'
 import { readGarminPersonalKeyEnabled } from '../integrations/garmin/source.ts'
+import { redactSecret } from '../services/redact.ts'
 
 type OuraClient = ReturnType<typeof ouraClient>
 import type { CentralDb } from '../services/central-db.ts'
 import type { DropboxService } from '../services/dropbox.ts'
 import type { OAuthCompletion, OAuthRefusal } from '../services/oauth-completion.ts'
+import type { OAuth2Client } from '../services/oauth2-client.ts'
 import type { WahooService } from '../services/wahoo.ts'
 import type { AnyMiddleware } from '../typed-router.ts'
 
@@ -110,6 +111,31 @@ export const registerOAuthRoutes = ({
         }
         const { error, status } = refusals[completion.reason]
         res.status(status).json({ error, success: false })
+      },
+    )
+  }
+
+  /** connect, callback, complete and disconnect of an OAuth data source built on `createOAuth2Client`. */
+  const registerOAuthProviderRoutes = (
+    name: string,
+    label: string,
+    client: Pick<OAuth2Client, 'authCb' | 'complete' | 'getAuthorizeUrl'>,
+    disconnect: (user: string) => Promise<void>,
+  ) => {
+    httpd.get(`/auth/${name}/connect`, authMiddleware, client.getAuthorizeUrl)
+    httpd.get(`/auth/${name}cb`, client.authCb)
+    completeRoute(`/auth/${name}/complete`, label, (user, code, state) => client.complete(user, code, state))
+    httpd.post<Record<string, never>, AuthActionResponse>(
+      `/auth/${name}/disconnect`,
+      authMiddleware,
+      async (req, res) => {
+        try {
+          await disconnect(req.user!)
+          res.json({ success: true })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Disconnect failed'
+          res.status(500).json({ error: message, success: false })
+        }
       },
     )
   }
@@ -314,47 +340,11 @@ export const registerOAuthRoutes = ({
     },
   )
 
-  httpd.get('/auth/dropbox/connect', authMiddleware, dropbox.getAuthorizeUrl)
-  httpd.get('/auth/dropboxcb', dropbox.authCb)
-  completeRoute('/auth/dropbox/complete', 'Dropbox', (user, code, state) =>
-    dropbox.complete(user, code, state),
-  )
-
-  httpd.post<Record<string, never>, AuthActionResponse>(
-    '/auth/dropbox/disconnect',
-    authMiddleware,
-    async (req, res) => {
-      try {
-        await dropboxService.disconnect(req.user!)
-        res.json({ success: true })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Disconnect failed'
-        res.status(500).json({ error: message, success: false })
-      }
-    },
-  )
-
-  httpd.get('/auth/withings/connect', authMiddleware, withings.getAuthorizeUrl)
-  httpd.get('/auth/withingscb', withings.authCb)
-  completeRoute('/auth/withings/complete', 'Withings', (user, code, state) =>
-    withings.complete(user, code, state),
-  )
-
-  httpd.post<Record<string, never>, AuthActionResponse>(
-    '/auth/withings/disconnect',
-    authMiddleware,
-    async (req, res) => {
-      const user = req.user!
-      try {
-        await withings.disconnect(user)
-        await resetSyncState(user, 'withings')
-        res.json({ success: true })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Disconnect failed'
-        res.status(500).json({ error: message, success: false })
-      }
-    },
-  )
+  registerOAuthProviderRoutes('dropbox', 'Dropbox', dropbox, (user) => dropboxService.disconnect(user))
+  registerOAuthProviderRoutes('withings', 'Withings', withings, async (user) => {
+    await withings.disconnect(user)
+    await resetSyncState(user, 'withings')
+  })
 
   httpd.post<Record<string, never>, WithingsPushSubscribeResponse>(
     '/auth/withings/subscribe',
@@ -369,23 +359,7 @@ export const registerOAuthRoutes = ({
     },
   )
 
-  httpd.get('/auth/wahoo/connect', authMiddleware, wahoo.getAuthorizeUrl)
-  httpd.get('/auth/wahoocb', wahoo.authCb)
-  completeRoute('/auth/wahoo/complete', 'Wahoo', (user, code, state) => wahoo.complete(user, code, state))
-
-  httpd.post<Record<string, never>, AuthActionResponse>(
-    '/auth/wahoo/disconnect',
-    authMiddleware,
-    async (req, res) => {
-      try {
-        await wahooService.disconnect(req.user!)
-        res.json({ success: true })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Disconnect failed'
-        res.status(500).json({ error: message, success: false })
-      }
-    },
-  )
+  registerOAuthProviderRoutes('wahoo', 'Wahoo', wahoo, (user) => wahooService.disconnect(user))
 
   // Gravl (OAuth + PKCE; always registered — credentials checked dynamically).
   // A personal token needs no route: it is a plain user setting.

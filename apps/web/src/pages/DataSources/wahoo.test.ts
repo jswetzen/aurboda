@@ -2,19 +2,7 @@ import type { ProviderSyncStatus } from '@aurboda/api-spec'
 
 import { describe, expect, test } from 'vitest'
 
-import { wahooHistoryText, wahooHoldUntil, wahooSyncStartText } from './wahoo'
-
-describe('wahooSyncStartText', () => {
-  test('says nothing for a started sync', () => {
-    expect(wahooSyncStartText('syncing')).toBeNull()
-    expect(wahooSyncStartText(undefined)).toBeNull()
-  })
-
-  test('explains a sync that did not start', () => {
-    expect(wahooSyncStartText('already_syncing')).toBe('A sync is already running.')
-    expect(wahooSyncStartText('not_connected')).toBe('Wahoo is not connected.')
-  })
-})
+import { wahooHistoryText, wahooHoldUntil } from './wahoo'
 
 describe('wahooHoldUntil', () => {
   const now = new Date('2026-06-01T12:00:00Z')

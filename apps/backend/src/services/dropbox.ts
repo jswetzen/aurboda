@@ -1,4 +1,4 @@
-import type { DropboxFolderResponse, DropboxSyncStart } from '@aurboda/api-spec'
+import type { DropboxFolderResponse } from '@aurboda/api-spec'
 
 import type { SyncState } from '../db/index.ts'
 import type { DropboxClient } from '../integrations/dropbox/client.ts'
@@ -6,6 +6,7 @@ import type { DropboxSyncResult } from '../integrations/dropbox/sync.ts'
 
 import { DROPBOX_PROVIDER } from '../integrations/dropbox/client.ts'
 import { DROPBOX_DATA_TYPE } from '../integrations/dropbox/sync.ts'
+import { createBackgroundSync } from './background-sync.ts'
 
 export interface DropboxServiceDeps {
   client: Pick<DropboxClient, 'disconnect' | 'getAccessToken' | 'getAccountEmail' | 'isConnected'>
@@ -21,19 +22,13 @@ export interface DropboxServiceDeps {
 }
 
 export const createDropboxService = (deps: DropboxServiceDeps) => {
-  const running = new Map<string, Promise<DropboxSyncResult>>()
-
-  const isSyncing = async (user: string): Promise<boolean> =>
-    running.has(user) ||
-    (await deps.getVisibleSyncStates(user, DROPBOX_PROVIDER)).some(
-      (state) => state.data_type === DROPBOX_DATA_TYPE && state.status === 'syncing',
-    )
-
-  const run = (user: string): Promise<DropboxSyncResult> => {
-    const pass = deps.runPass(user).finally(() => running.delete(user))
-    running.set(user, pass)
-    return pass
-  }
+  const sync = createBackgroundSync({
+    dataType: DROPBOX_DATA_TYPE,
+    getVisibleSyncStates: deps.getVisibleSyncStates,
+    isConnected: (user) => deps.client.isConnected(user),
+    provider: DROPBOX_PROVIDER,
+    runPass: deps.runPass,
+  })
 
   /** Asks Dropbox only when no email is stored, as for a grant from before the email was kept. */
   const accountEmail = async (user: string, stored: string | null): Promise<string | undefined> => {
@@ -58,19 +53,8 @@ export const createDropboxService = (deps: DropboxServiceDeps) => {
   }
 
   return {
-    /** Starts a pass in the background unless one is running or Dropbox is not connected. */
-    async startSync(user: string): Promise<DropboxSyncStart> {
-      if (!(await deps.client.isConnected(user))) return 'not_connected'
-      if (await isSyncing(user)) return 'already_syncing'
-      void run(user).catch(() => undefined)
-      return 'syncing'
-    },
-
-    /** Runs a pass to its end, for the scheduler; null when one is running already. */
-    async syncNow(user: string): Promise<DropboxSyncResult | null> {
-      if (await isSyncing(user)) return null
-      return run(user)
-    },
+    startSync: sync.startSync,
+    syncNow: sync.syncNow,
 
     isConnected: (user: string) => deps.client.isConnected(user),
 
