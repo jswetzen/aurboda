@@ -25,7 +25,7 @@ import {
   isWithingsAuthFailure,
   isWithingsRateLimit,
   WITHINGS_NOTIFY_APPLIS,
-  WithingsApiError,
+  isWithingsApiError,
   withingsClient,
 } from './client.ts'
 
@@ -272,7 +272,7 @@ describe('getAccessToken', () => {
   it('marks the grant refused when Withings turns the refresh token down', async () => {
     const post = vi.fn().mockResolvedValue(failed(401, 'invalid refresh_token'))
     const { client, deps } = makeClient({ grant: expiring, post })
-    await expect(client.getAccessToken('alice')).rejects.toThrow(WithingsApiError)
+    expect(isWithingsApiError(await client.getAccessToken('alice').catch((e: unknown) => e))).toBe(true)
     expect(deps.markOAuthTokenRefused).toHaveBeenCalledWith('alice', 'withings', 'refresh-old')
   })
 

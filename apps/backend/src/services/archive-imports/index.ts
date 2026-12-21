@@ -15,7 +15,7 @@ import {
   UUID_RE,
 } from '@aurboda/api-spec'
 
-import type { ArchiveImportItemRecord, ArchiveImportRunRecord } from '../../db/index.ts'
+import type { ArchiveImportItemRecord, ArchiveImportOrigin, ArchiveImportRunRecord } from '../../db/index.ts'
 import type { StravaProcessDeps } from '../../integrations/strava/process.ts'
 import type { ActivityNotifier } from '../deduction-queue.ts'
 import type {
@@ -30,6 +30,7 @@ import {
   activityHasTrack,
   createArchiveImportRun,
   findActivityByExternalId,
+  findActivityRowsByExternalIds,
   findActivityStatesByExternalIds,
   findActivityTrackStatesByExternalIds,
   findActivitiesMissingTrackPoints,
@@ -37,7 +38,6 @@ import {
   findCompletedArchiveImportItems,
   findEquivalentActivity,
   findLiveActivitiesNear,
-  findLiveActivityEndTimesByExternalIds,
   findLiveActivityNear,
   findRawRecordDataInRange,
   findRawRecordExternalIds,
@@ -167,7 +167,8 @@ export const startArchiveImport = async (
   user: string,
   source: ArchiveImportSource,
   deps: ArchiveImportDeps,
-): Promise<ArchiveImportRun> => serializeArchiveImportRun(await deps.db.createRun(user, source))
+  origin: ArchiveImportOrigin = 'manual',
+): Promise<ArchiveImportRun> => serializeArchiveImportRun(await deps.db.createRun(user, source, origin))
 
 export const getArchiveImport = async (
   user: string,
@@ -232,24 +233,14 @@ const decodeContent = (body: ImportArchiveFileBody): Uint8Array | null => {
   }
 }
 
-const importFile = async (ctx: ArchiveImportContext, body: ImportArchiveFileBody) => {
-  const bytes = decodeContent(body)
-  if (!bytes) {
-    return fail<FileOutcome>(
-      400,
-      body.encoding === 'gzip'
-        ? 'content_base64 is not valid base64 of gzip within the size limit'
-        : 'content_base64 is not valid base64',
-    )
-  }
-
+const importFile = async (ctx: ArchiveImportContext, path: string, bytes: Uint8Array) => {
   const adapter = adapters[ctx.run.source]
-  const kind = classifyArchivePath(archiveImportSourceInfo(ctx.run.source), body.path)
+  const kind = classifyArchivePath(archiveImportSourceInfo(ctx.run.source), path)
   return ok<FileOutcome>(
     kind === 'index'
-      ? await adapter.ingestIndex(ctx, body.path, bytes)
+      ? await adapter.ingestIndex(ctx, path, bytes)
       : kind === 'item'
-        ? await adapter.importItem(ctx, body.path, bytes)
+        ? await adapter.importItem(ctx, path, bytes)
         : { message: 'Not a file this import reads', outcome: 'skipped' },
   )
 }
@@ -258,15 +249,18 @@ const importFile = async (ctx: ArchiveImportContext, body: ImportArchiveFileBody
  * A resend of a file still being imported joins that import rather than starting it again; a call the import
  * outlasts answers 503 and the import goes on, its outcome kept for the next send.
  */
-export const importArchiveFile = async (
+export const importArchiveBytes = async (
   user: string,
   id: string,
-  body: ImportArchiveFileBody,
+  path: string,
+  bytes: Uint8Array,
   deps: ArchiveImportDeps,
 ): Promise<ArchiveImportResult<ArchiveImportFileResult>> => {
   const found = await findOpenRun(user, id, deps)
   if (!found.ok) return found
-  const joined = await deps.inFlight.join(`${user}\n${id}\n${body.path}`, () => importFile(found.value, body))
+  const joined = await deps.inFlight.join(`${user}\n${id}\n${path}`, () =>
+    importFile(found.value, path, bytes),
+  )
   if (!joined.done) {
     return {
       error: ARCHIVE_IMPORT_STILL_WORKING,
@@ -276,7 +270,25 @@ export const importArchiveFile = async (
     }
   }
   if (!joined.value.ok) return joined.value
-  return ok({ ...joined.value.value, path: body.path, run: await currentRun(user, id, deps) })
+  return ok({ ...joined.value.value, path, run: await currentRun(user, id, deps) })
+}
+
+export const importArchiveFile = async (
+  user: string,
+  id: string,
+  body: ImportArchiveFileBody,
+  deps: ArchiveImportDeps,
+): Promise<ArchiveImportResult<ArchiveImportFileResult>> => {
+  const bytes = decodeContent(body)
+  if (!bytes) {
+    return fail(
+      400,
+      body.encoding === 'gzip'
+        ? 'content_base64 is not valid base64 of gzip within the size limit'
+        : 'content_base64 is not valid base64',
+    )
+  }
+  return importArchiveBytes(user, id, body.path, bytes, deps)
 }
 
 /**
@@ -336,7 +348,6 @@ export const defaultArchiveImportDeps = ({
       activityHasTrack: (...args) => activityHasTrack(...args),
       findEquivalentActivity: (...args) => findEquivalentActivity(...args),
       findLiveActivitiesNear: (...args) => findLiveActivitiesNear(...args),
-      findLiveActivityEndTimes: (...args) => findLiveActivityEndTimesByExternalIds(...args),
       getUserTimezone: (...args) => getUserTimezone(...args),
       insertActivity: (...args) => insertActivity(...args),
       insertLocations: (...args) => insertLocations(...args),
@@ -349,6 +360,7 @@ export const defaultArchiveImportDeps = ({
     },
     db: {
       createRun: (...args) => createArchiveImportRun(...args),
+      findActivityRows: (...args) => findActivityRowsByExternalIds(...args),
       findActivityStates: (...args) => findActivityStatesByExternalIds(...args),
       findActivityTrackStates: (...args) => findActivityTrackStatesByExternalIds(...args),
       findCompletedItems: (...args) => findCompletedArchiveImportItems(...args),

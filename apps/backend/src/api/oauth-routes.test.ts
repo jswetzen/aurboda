@@ -678,6 +678,7 @@ describe('Dropbox routes', () => {
       ensureUserSchema: vi.fn(async () => {}),
       fetch: vi.fn(async () => fetchAnswer()) as never,
       now: () => NOW,
+      setAccountEmail: vi.fn(async () => {}),
       upsertOAuthToken: vi.fn(async () => {}),
     })
 

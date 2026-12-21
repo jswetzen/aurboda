@@ -30,12 +30,13 @@ Withings sends each value as `value × 10^unit`; Aurboda stores the decoded numb
 units above, so nothing is converted. A value of 0 or less is no reading, and a body fat ratio of 100 % or more
 or an SpO2 above 100 % is left out, as in the export import. Other measure types are not read.
 
-A point Aurboda already holds for the same source and time is kept: the API and the export import both write
-source `withings`, so importing an export after connecting (or the other way round) adds only what is missing.
-A measurement edited in Withings after it was synced keeps its first value in Aurboda.
+The API and the export import both write source `withings`. The API's value wins: a measurement edited in
+Withings after it was synced is updated in Aurboda at the next sync, and a point equal to the stored one is left
+alone. A point deleted in Aurboda is not brought back. The export import adds only points Aurboda does not hold
+yet.
 
 New weight feeds the basal metabolic rate, so calories are recomputed for the days a sync wrote (at most the last
-30 days), and the activity deductions and FFMI follow as for other sources.
+30 days). The activity deductions and FFMI follow over the span of measurement times the sync wrote.
 
 ## Admin Setup
 
@@ -78,13 +79,16 @@ and at most one every ten minutes. A full re-sync starts the walk again.
 Aurboda subscribes for weight and body composition (appli 1), temperature (2), blood pressure and SpO2 (4) and
 account changes (46). A notification names the Withings user and the time span that changed; Aurboda answers 200
 at once, finds the Aurboda user by the Withings user id, and syncs that span (at most 30 days back) about five
-seconds later, merging the notifications that arrive in the meantime. A notification that the user unlinked the
+seconds later, merging the notifications that arrive in the meantime. A steady stream of notifications delays the
+sync by at most a minute, and a notification less than a minute after the last sync a notification started waits
+until that minute is up. A notification that the user unlinked the
 application triggers a check of the authorization instead, which marks the connection failed when Withings
 refuses it.
 
 The notification endpoint is not signed by Withings, so it never trusts the body for data: it only decides when
-to sync, and the data always comes from the API with the user's own token. Every notification is recorded in the
-user's audit log.
+to sync, and the data always comes from the API with the user's own token. Deductions run over the times of the
+measurements the sync wrote, never over the span a notification names. Each sync a notification starts is
+recorded in the user's audit log.
 
 Subscriptions are checked once a day and made again when one is missing. Their state is kept as the sync state
 of provider `withings_push` and shown on the Withings page and in `GET /sync/withings/status`.

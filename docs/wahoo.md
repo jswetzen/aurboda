@@ -75,10 +75,12 @@ them again.
   complete; from then on a pass reads only until the first settled page.
 - **One import run per pass.** A pass that imports files opens one run of the activity files import, so each
   pass shows in the [import history](./data-import.md) with an outcome per file, under the path
-  `wahoo/<workout id> <name>.fit`.
+  `wahoo/<workout id> <name>.fit`. A run abandons only an open run of its own kind (a pass, a webhook event,
+  a manual upload or a Dropbox pass), so they never close each other's.
 - **Rate limit.** Every Wahoo answer says how many calls are left. When two or fewer are left, or Wahoo
   answers 429, the pass stops, keeps what it settled, and stores Wahoo's reset time as the sync state's
-  `retry_after`; no pass runs before it. The next pass goes on from the page the stop happened on. A stop
+  `retry_after`, with the state `rate_limited`. The limit is per app, so the server also holds every
+  user's pass until then (in memory; after a restart the first call finds the limit again). The next pass goes on from the page the stop happened on. A stop
   past the first page also marks the history incomplete again, so the next pass reads on from there past
   the settled pages before it; a stop on the first page leaves its unsettled workouts first in the list,
   where the next pass finds them anyway.
@@ -87,11 +89,9 @@ them again.
 - **Reset** (`DELETE /api/sync/wahoo/state`, MCP `reset_sync_state` with `provider: "wahoo"`) forgets the
   sync state, a rate-limit hold included. Which workouts were imported and how far the history was listed
   are kept.
-- **A refused connection.** When Wahoo turns down the refresh token, for example after you removed Aurboda
-  from your Wahoo account, the [`sync_auth_failed` alert](./data-sources.md#sync-alerts) is raised; connect
-  again on the page. Wahoo never raises a quiet-source alert: rides are irregular.
-- A manual activity files import and a Wahoo pass share the one open run of that source: starting one closes
-  the other's open run, and the Wahoo pass then ends with an error and tries again next time.
+- **A refused connection.** When Wahoo turns down the refresh token or the access token, for example after
+  you removed Aurboda from your Wahoo account, the [`sync_auth_failed` alert](./data-sources.md#sync-alerts)
+  is raised; connect again on the page. Wahoo never raises a quiet-source alert: rides are irregular.
 
 ## Webhooks
 
@@ -105,10 +105,15 @@ instead of at the next poll.
   after 30 minutes, 4 hours, 24 hours and 72 hours, set the token on both sides together.
 - **What an event does.** A `workout_summary` event (the type may also arrive as `event_type`) names the
   Wahoo user and the workout and links its FIT file. The server answers 200 at once, then imports the file
-  in an activity files import run of its own, under the path `wahoo/<workout id>.fit`, and records the
-  outcome as a sync pass would. A workout already imported is skipped; one without a file yet is recorded as
-  `no_file`, which the scheduled pass tries again. An event costs no Wahoo API call: the file comes from
-  Wahoo's CDN.
+  in an activity files import run of its own, under the same path a pass uses (`wahoo/<workout id>
+<name>.fit`, the name when the event carries one), and records the outcome as a sync pass would. One
+  user's events are imported one at a time. A workout already imported is skipped; one without a file yet
+  is recorded as `no_file`, which the scheduled pass tries again. An event costs no Wahoo API call: the file
+  comes from Wahoo's CDN.
+- **Only Wahoo's CDN.** The event is authenticated by the shared token only, so its file link is fetched
+  only from `wahooligan.com` or a host under it. A link to any other host is not fetched: the workout is
+  recorded as `no_file`, the host is written to the user's audit log, and the scheduled pass imports the
+  workout with the link the API names.
 - **Which user.** The server keeps which Wahoo user id belongs to which account (`wahoo_user_mappings` in
   the central database), written when the connection completes by asking Wahoo for the user (`GET
 /v1/user`); a connection whose user cannot be read fails and is revoked. Accounts connected before

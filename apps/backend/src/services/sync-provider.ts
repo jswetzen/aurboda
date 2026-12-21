@@ -13,7 +13,7 @@ import type { SyncProvider } from './queries/index.ts'
 import type { WahooService } from './wahoo.ts'
 
 import { getAllSyncStates, getOAuthToken, getSyncState } from '../db/index.ts'
-import { DROPBOX_DATA_TYPE } from '../integrations/dropbox/sync.ts'
+import { DROPBOX_DATA_TYPE, isRateLimited as isDropboxRateLimited } from '../integrations/dropbox/sync.ts'
 import {
   type DetailSyncedCallback,
   type TrackWrittenCallback,
@@ -56,13 +56,13 @@ import { WAHOO_DATA_TYPE } from '../integrations/wahoo/sync.ts'
 import {
   isRateLimited as isWithingsRateLimited,
   syncWithingsHistoryStep,
-  syncWithingsMeasurements,
   WITHINGS_DATA_TYPE,
   WITHINGS_DEFAULT_INTERVAL_MINUTES,
   WITHINGS_MIN_INTERVAL_MINUTES,
 } from '../integrations/withings/sync.ts'
 import { auditError, auditInfo, auditWarn } from './audit-log.ts'
 import { getSettings } from './settings.ts'
+import { syncWithingsForUser } from './withings-sync.ts'
 
 export const DEFAULT_SYNC_THRESHOLD_MINUTES = 30
 
@@ -230,6 +230,7 @@ export function createSyncProvider(config: SyncProviderConfig): SyncProvider {
         if (!(await config.dropbox.isConnected(user))) return
         const settings = await getSettings(user)
         const syncState = await getSyncState(user, 'dropbox', DROPBOX_DATA_TYPE)
+        if (isDropboxRateLimited(syncState)) return
         const thresholdTime = subMinutes(new Date(), thresholdFor(settings.sync_intervals, 'dropbox'))
         if (syncState?.last_sync_time && isBefore(thresholdTime, syncState.last_sync_time)) return
 
@@ -505,11 +506,7 @@ export function createSyncProvider(config: SyncProviderConfig): SyncProvider {
         const now = new Date()
         if (!syncState?.last_sync_time || !isBefore(subMinutes(now, interval), syncState.last_sync_time)) {
           auditInfo(user, 'sync', 'Auto-syncing Withings measurements')
-          const windowStart = syncState?.last_sync_time ?? subDays(now, FIRST_SYNC_FALLBACK_DAYS)
-          const result = await syncWithingsMeasurements(user, withings)
-          if (result.status === 'success' && result.points_written > 0) {
-            config.onActivitySynced?.(user, '*', windowStart, now)
-          }
+          await syncWithingsForUser(user, withings, {}, config.onActivitySynced)
           return
         }
         await syncWithingsHistoryStep(user, withings)

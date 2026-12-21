@@ -51,16 +51,24 @@ activities already imported stay.
   Dropbox's cursor and later passes list only what was added or changed since. The cursor moves only once
   every file of a page is handled, so a pass cut short sees those files again.
 - **One import run per pass.** A pass that finds files opens one run of the activity files import, so each
-  pass shows in the [import history](./data-import.md) with an outcome per file. A file Dropbox could not
-  send is recorded there as failed.
-- **Changing the folder** forgets the cursor, so the next pass lists the new folder from the start.
+  pass shows in the [import history](./data-import.md) with an outcome per file. A file Dropbox refused
+  (gone, for example) is recorded there as failed.
+- **Downloads that fail for a while.** A 5xx answer or a network error ends the pass before that page's
+  cursor is stored, so the next pass lists the page again; files already imported are recognised by their
+  content.
+- **Rate limit.** A 429 ends the pass the same way and stores the wait Dropbox names in `Retry-After` (five
+  minutes when it names none) as the sync state's `retry_after`, with the state `rate_limited`; the
+  scheduler starts no pass before it.
+- **Changing the folder** forgets the cursor, so the next pass lists the new folder from the start. A pass
+  running while the folder changes stops at its current page.
 - **Reset** (`DELETE /api/sync/dropbox/state`, MCP `reset_sync_state` with `provider: "dropbox"`) forgets
   the sync state and the cursor; the next pass lists everything again and the importer skips what it has.
 - **A refused connection.** When Dropbox turns down the refresh token, for example after you removed the app
   under Dropbox's _Connected apps_, the [`sync_auth_failed` alert](./data-sources.md#sync-alerts) is raised;
   connect again on the page. Dropbox never raises a quiet-source alert: rides are irregular.
-- A manual activity files import and a Dropbox pass share the one open run of that source: starting one closes
-  the other's open run, and the Dropbox pass then ends with an error and tries again next time.
+- **Runs of their own.** Each run records what opened it: a manual upload, a Dropbox pass, a Wahoo pass or a
+  Wahoo webhook event. Starting a run abandons only an open run of the same kind, so a manual activity files
+  import and a Dropbox pass never close each other's.
 
 ### REST and MCP
 

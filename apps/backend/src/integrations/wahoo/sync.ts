@@ -24,6 +24,8 @@ export const WAHOO_PAGE_SIZE = 30
 export const WAHOO_MAX_FAILED_ATTEMPTS = 3
 /** Wahoo may still be processing a ride that has no file yet. */
 export const WAHOO_NO_FILE_RETRY_DAYS = 3
+/** The domain a webhook event's file link must be under; any other is left for the pass, which asks the API. */
+const WEBHOOK_FILE_HOST = 'wahooligan.com'
 /** Calls left in Wahoo's window at which a pass stops, so a manual action still gets through. */
 const RATE_LIMIT_RESERVE = 2
 const SYNCING_HEARTBEAT_WORKOUTS = 10
@@ -43,9 +45,27 @@ export interface WahooSyncDeps {
   getMappedWahooUserId: (user: string) => Promise<string | null>
   saveWahooUserMapping: (wahooUserId: string, user: string) => Promise<void>
   imports: ServerSideActivityFileImports
+  /** Wahoo's rate limit is per app: a hold one user's pass hit holds every user's. */
+  appHold: WahooAppHold
   auditInfo: typeof auditInfo
   auditWarn: typeof auditWarn
   now: () => Date
+}
+
+export interface WahooAppHold {
+  until: () => Date | null
+  holdUntil: (until: Date) => void
+}
+
+/** The server-wide rate-limit hold, kept in memory: a restart forgets it and the first call finds it again. */
+export const createWahooAppHold = (): WahooAppHold => {
+  let held: Date | null = null
+  return {
+    holdUntil: (until) => {
+      if (!held || isAfter(until, held)) held = until
+    },
+    until: () => held,
+  }
 }
 
 export interface WahooSyncResult {
@@ -67,7 +87,7 @@ export const workoutNeedsWork = (record: WahooWorkoutRecord | undefined, now: Da
   return false
 }
 
-/** The path a workout's file is imported under: `wahoo/<id> <name>.fit`. */
+/** The path a workout's file is imported under, by a pass and a webhook event alike: `wahoo/<id> <name>.fit`. */
 export const wahooImportPath = (workout: Pick<WahooWorkout, 'id' | 'name'>): string => {
   const name = (workout.name ?? '')
     .replaceAll(/[\u0000-\u001f\u007f/\\]/g, ' ')
@@ -99,6 +119,7 @@ const RATE_LIMITED = Symbol('rate limited')
 /** What importing one workout's file needs; a pass and a webhook event each bring their own run. */
 interface FileImport {
   user: string
+  origin: 'wahoo' | 'wahoo_webhook'
   deps: { client: Pick<WahooClient, 'downloadFile'>; imports: ServerSideActivityFileImports }
   runId: string | null
 }
@@ -151,7 +172,7 @@ const importFile = async (
   url: string,
 ): Promise<WahooWorkoutOutcome> => {
   const { deps, user } = job
-  job.runId ??= await deps.imports.start(user)
+  job.runId ??= await deps.imports.start(user, job.origin)
   const runId = job.runId
   let bytes: Uint8Array
   try {
@@ -264,9 +285,16 @@ const finishPass = async (pass: Pass): Promise<WahooSyncResult> => {
   const { counts, deps, user } = pass
   if (pass.runId) await deps.imports.complete(user, pass.runId)
   const retryAfter = pass.holdUntil
+  if (retryAfter) deps.appHold.holdUntil(retryAfter)
   await deps.upsertSyncState(
     user,
-    syncState('idle', { last_sync_time: deps.now(), ...(retryAfter ? { retry_after: retryAfter } : {}) }),
+    retryAfter
+      ? syncState('rate_limited', {
+          error_message: 'Rate limited by the Wahoo API',
+          last_sync_time: deps.now(),
+          retry_after: retryAfter,
+        })
+      : syncState('idle', { last_sync_time: deps.now() }),
   )
   if (retryAfter) {
     deps.auditInfo(user, 'sync', 'Wahoo rate limit reached; the next sync goes on from here', {
@@ -284,11 +312,12 @@ const finishPass = async (pass: Pass): Promise<WahooSyncResult> => {
 const failPass = async (pass: Pass, error: unknown): Promise<WahooSyncResult> => {
   const { counts, deps, user } = pass
   if (pass.runId) await deps.imports.complete(user, pass.runId).catch(() => undefined)
-  const message =
-    isWahooApiError(error) && error.status === 401
-      ? 'Wahoo refused the access token; connect again'
-      : errorText(error)
-  await deps.upsertSyncState(user, syncState('error', { error_message: message }))
+  const authFailed = isWahooApiError(error) && error.status === 401
+  const message = authFailed ? 'Wahoo refused the access token; connect again' : errorText(error)
+  await deps.upsertSyncState(
+    user,
+    syncState('error', { error_message: message, ...(authFailed ? { auth_failed_at: deps.now() } : {}) }),
+  )
   deps.auditWarn(user, 'sync', 'Wahoo sync failed', { error: message })
   return { ...counts, error: message, status: 'error' }
 }
@@ -298,11 +327,13 @@ export const syncWahooWorkouts = async (user: string, deps: WahooSyncDeps): Prom
   if (!(await deps.client.isConnected(user))) return { ...counts, status: 'not_connected' }
 
   const now = deps.now()
+  const appHeld = deps.appHold.until()
+  if (appHeld && isAfter(appHeld, now)) return { ...counts, retry_after: appHeld, status: 'skipped' }
   const held = (await deps.getSyncState(user))?.retry_after
   if (held && isAfter(held, now)) return { ...counts, retry_after: held, status: 'skipped' }
 
   await deps.upsertSyncState(user, syncState('syncing'))
-  const pass: Pass = { counts, deps, holdUntil: null, now, runId: null, token: '', user }
+  const pass: Pass = { counts, deps, holdUntil: null, now, origin: 'wahoo', runId: null, token: '', user }
   try {
     pass.token = await deps.client.getAccessToken(user)
     await fillInUserMapping(pass)
@@ -318,30 +349,62 @@ export interface WahooWebhookImportDeps {
   imports: ServerSideActivityFileImports
   getWorkouts: WahooSyncDeps['getWorkouts']
   setWorkoutOutcome: WahooSyncDeps['setWorkoutOutcome']
+  auditWarn: typeof auditWarn
 }
+
+export interface WahooWebhookWorkout {
+  id: number
+  name?: string | null
+  fileUrl?: string | null
+}
+
+const hostOf = (url: string): string | null => {
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+/** The webhook is authenticated by a shared token only, so the file link it names is fetched only from Wahoo's CDN. */
+export const isWahooWebhookFileHost = (host: string | null): boolean =>
+  host === WEBHOOK_FILE_HOST || !!host?.endsWith(`.${WEBHOOK_FILE_HOST}`)
 
 export type WahooWebhookImportOutcome = WahooWorkoutOutcome | 'already_imported'
 
 /**
  * Imports the workout a webhook event announced, in a run of its own. The event carries the file's CDN
- * link, so no Wahoo API call is spent. Without a link the workout is settled `no_file`, which the
- * scheduled pass tries again.
+ * link, so no Wahoo API call is spent. Without a link, or with one off Wahoo's CDN, the workout is
+ * settled `no_file`, which the scheduled pass tries again with the link the API names.
  */
 export const importWahooWebhookWorkout = async (
   user: string,
-  workout: { id: number; fileUrl?: string | null },
+  workout: WahooWebhookWorkout,
   deps: WahooWebhookImportDeps,
 ): Promise<WahooWebhookImportOutcome> => {
   if ((await deps.getWorkouts(user, [workout.id])).get(workout.id)?.outcome === 'imported') {
     return 'already_imported'
   }
-  if (!workout.fileUrl) {
+  const host = workout.fileUrl ? hostOf(workout.fileUrl) : null
+  const fetchable = !!workout.fileUrl && isWahooWebhookFileHost(host)
+  if (workout.fileUrl && !fetchable) {
+    await deps.auditWarn(
+      user,
+      'sync',
+      "Wahoo webhook named a file off Wahoo's CDN; left for the scheduled sync",
+      {
+        host: host ?? 'unreadable',
+        workout_id: workout.id,
+      },
+    )
+  }
+  if (!workout.fileUrl || !fetchable) {
     await deps.setWorkoutOutcome(user, workout.id, 'no_file')
     return 'no_file'
   }
-  const job: FileImport = { deps, runId: null, user }
+  const job: FileImport = { deps, origin: 'wahoo_webhook', runId: null, user }
   try {
-    const outcome = await importFile(job, workout.id, wahooImportPath({ id: workout.id }), workout.fileUrl)
+    const outcome = await importFile(job, workout.id, wahooImportPath(workout), workout.fileUrl)
     await deps.setWorkoutOutcome(user, workout.id, outcome)
     if (job.runId) await deps.imports.complete(user, job.runId)
     return outcome

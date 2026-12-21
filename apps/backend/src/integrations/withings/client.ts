@@ -97,25 +97,26 @@ export interface WithingsClientDeps {
 }
 
 /** A Withings answer whose `status` is not 0, or an HTTP failure (`status` is then the HTTP status). */
-export class WithingsApiError extends Error {
-  readonly status: number
-
-  constructor(message: string, status: number) {
-    super(message)
-    this.name = 'WithingsApiError'
-    this.status = status
-  }
+export interface WithingsApiError extends Error {
+  /** The HTTP status, or the `status` of Withings' JSON answer. */
+  status: number
 }
 
+export const withingsApiError = (message: string, status: number): WithingsApiError =>
+  Object.assign(new Error(message), { name: 'WithingsApiError', status })
+
+export const isWithingsApiError = (error: unknown): error is WithingsApiError =>
+  error instanceof Error && error.name === 'WithingsApiError'
+
 export const isWithingsRateLimit = (error: unknown): error is WithingsApiError =>
-  error instanceof WithingsApiError && (error.status === WITHINGS_RATE_LIMIT_STATUS || error.status === 429)
+  isWithingsApiError(error) && (error.status === WITHINGS_RATE_LIMIT_STATUS || error.status === 429)
 
 export const isWithingsAuthFailure = (error: unknown): error is WithingsApiError =>
-  error instanceof WithingsApiError && AUTH_FAILURE_STATUSES.has(error.status)
+  isWithingsApiError(error) && AUTH_FAILURE_STATUSES.has(error.status)
 
 /** Withings turned the refresh token down; a misconfigured app (wrong secret) is the server's, not the user's. */
 const isRefreshRefused = (error: unknown): boolean =>
-  isWithingsAuthFailure(error) || (error instanceof WithingsApiError && /refresh.?token/i.test(error.message))
+  isWithingsAuthFailure(error) || (isWithingsApiError(error) && /refresh.?token/i.test(error.message))
 
 const defaultDeps = (): WithingsClientDeps => ({
   auditInfo,
@@ -179,16 +180,13 @@ export const withingsClient = (
       answer = response.data
     } catch (error) {
       if (isAxiosError(error) && error.response) {
-        throw new WithingsApiError(`Withings HTTP ${error.response.status}`, error.response.status)
+        throw withingsApiError(`Withings HTTP ${error.response.status}`, error.response.status)
       }
       throw error
     }
     if (answer?.status !== 0) {
       const status = typeof answer?.status === 'number' ? answer.status : -1
-      throw new WithingsApiError(
-        `Withings status ${status}${answer?.error ? ` — ${answer.error}` : ''}`,
-        status,
-      )
+      throw withingsApiError(`Withings status ${status}${answer?.error ? ` — ${answer.error}` : ''}`, status)
     }
     return answer.body as T
   }

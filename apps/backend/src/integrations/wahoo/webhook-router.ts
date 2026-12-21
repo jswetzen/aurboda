@@ -10,7 +10,7 @@ import type { BaseResponse, WahooWebhookBody, WebhookOk } from '@aurboda/api-spe
 import { wahooWebhookBodySchema } from '@aurboda/api-spec'
 import { createHash, timingSafeEqual } from 'node:crypto'
 
-import type { WahooWebhookImportOutcome } from './sync.ts'
+import type { WahooWebhookImportOutcome, WahooWebhookWorkout } from './sync.ts'
 
 import { auditInfo, auditWarn } from '../../services/audit-log.ts'
 import { type TypedRouter, typedRouter } from '../../typed-router.ts'
@@ -23,7 +23,7 @@ export interface WahooWebhookRouterDeps {
   getUsernameByWahooUserId: (wahooUserId: string) => Promise<string | null>
   importWorkout: (
     username: string,
-    workout: { id: number; fileUrl?: string | null },
+    workout: WahooWebhookWorkout,
   ) => Promise<WahooWebhookImportOutcome | 'ignored'>
   auditInfo?: typeof auditInfo
   auditWarn?: typeof auditWarn
@@ -45,8 +45,20 @@ export const createWahooWebhookRouter = (deps: WahooWebhookRouterDeps): TypedRou
   const info = deps.auditInfo ?? auditInfo
   const warn = deps.auditWarn ?? auditWarn
   const logWarn = deps.logWarn ?? ((message: string) => console.warn(message))
+  /** One import at a time per user, so two events never open runs side by side. */
+  const queues = new Map<string, Promise<unknown>>()
 
-  const handleWorkout = async (wahooUserId: string, workout: { id: number; fileUrl?: string | null }) => {
+  const serially = <T>(username: string, work: () => Promise<T>): Promise<T> => {
+    const next = (queues.get(username) ?? Promise.resolve()).then(work, work)
+    const settled = next.catch(() => undefined)
+    queues.set(username, settled)
+    void settled.then(() => {
+      if (queues.get(username) === settled) queues.delete(username)
+    })
+    return next
+  }
+
+  const handleWorkout = async (wahooUserId: string, workout: WahooWebhookWorkout) => {
     const username = await deps.getUsernameByWahooUserId(wahooUserId)
     if (!username) {
       logWarn(`Wahoo webhook: workout ${workout.id} for an unknown Wahoo user ignored`)
@@ -54,7 +66,7 @@ export const createWahooWebhookRouter = (deps: WahooWebhookRouterDeps): TypedRou
     }
     await info(username, 'sync', `Wahoo webhook: workout ${workout.id}`)
     try {
-      const outcome = await deps.importWorkout(username, workout)
+      const outcome = await serially(username, () => deps.importWorkout(username, workout))
       if (outcome === 'failed') {
         await warn(username, 'sync', `Wahoo webhook: workout ${workout.id} could not be imported`)
       }
@@ -95,7 +107,11 @@ export const createWahooWebhookRouter = (deps: WahooWebhookRouterDeps): TypedRou
     const workoutId = workout_summary?.workout_id
     if ((event ?? event_type) !== WORKOUT_SUMMARY || !user || workoutId === undefined) return
 
-    handleWorkout(user.id, { fileUrl: workout_summary?.file?.url, id: workoutId }).catch((error) => {
+    handleWorkout(user.id, {
+      fileUrl: workout_summary?.file?.url,
+      id: workoutId,
+      name: workout_summary?.workout?.name,
+    }).catch((error) => {
       console.error('Wahoo webhook event handler error:', error)
     })
   })

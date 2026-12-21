@@ -63,8 +63,10 @@ interface OAuthRoutesDeps {
   strava: StravaClient
   dropbox: Pick<DropboxClient, 'authCb' | 'complete' | 'getAuthorizeUrl'>
   dropboxService: Pick<DropboxService, 'disconnect'>
-  /** Absent when the Withings integration is not wired (tests). */
-  withings?: WithingsClient
+  withings: Pick<
+    WithingsClient,
+    'authCb' | 'complete' | 'disconnect' | 'getAuthorizeUrl' | 'isConnected' | 'subscribePush'
+  >
   wahoo: Pick<WahooClient, 'authCb' | 'complete' | 'getAuthorizeUrl'>
   wahooService: Pick<WahooService, 'disconnect'>
   markNotificationsReadByType?: (user: string, type: string) => Promise<number>
@@ -332,42 +334,41 @@ export const registerOAuthRoutes = ({
     },
   )
 
-  if (withings) {
-    httpd.get('/auth/withings/connect', authMiddleware, withings.getAuthorizeUrl)
-    httpd.get('/auth/withingscb', withings.authCb)
-    completeRoute('/auth/withings/complete', 'Withings', (user, code, state) =>
-      withings.complete(user, code, state),
-    )
+  httpd.get('/auth/withings/connect', authMiddleware, withings.getAuthorizeUrl)
+  httpd.get('/auth/withingscb', withings.authCb)
+  completeRoute('/auth/withings/complete', 'Withings', (user, code, state) =>
+    withings.complete(user, code, state),
+  )
 
-    httpd.post<Record<string, never>, AuthActionResponse>(
-      '/auth/withings/disconnect',
-      authMiddleware,
-      async (req, res) => {
-        const user = req.user!
-        try {
-          await withings.disconnect(user)
-          await resetSyncState(user, 'withings')
-          res.json({ success: true })
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'Disconnect failed'
-          res.status(500).json({ error: message, success: false })
-        }
-      },
-    )
+  httpd.post<Record<string, never>, AuthActionResponse>(
+    '/auth/withings/disconnect',
+    authMiddleware,
+    async (req, res) => {
+      const user = req.user!
+      try {
+        await withings.disconnect(user)
+        await resetSyncState(user, 'withings')
+        res.json({ success: true })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Disconnect failed'
+        res.status(500).json({ error: message, success: false })
+      }
+    },
+  )
 
-    httpd.post<Record<string, never>, WithingsPushSubscribeResponse>(
-      '/auth/withings/subscribe',
-      authMiddleware,
-      async (req, res) => {
-        const user = req.user!
-        if (!(await withings.isConnected(user))) {
-          res.status(400).json({ error: 'Withings is not connected', success: false })
-          return
-        }
-        res.json({ push: await withings.subscribePush(user), success: true })
-      },
-    )
-  }
+  httpd.post<Record<string, never>, WithingsPushSubscribeResponse>(
+    '/auth/withings/subscribe',
+    authMiddleware,
+    async (req, res) => {
+      const user = req.user!
+      if (!(await withings.isConnected(user))) {
+        res.status(400).json({ error: 'Withings is not connected', success: false })
+        return
+      }
+      res.json({ push: await withings.subscribePush(user), success: true })
+    },
+  )
+
   httpd.get('/auth/wahoo/connect', authMiddleware, wahoo.getAuthorizeUrl)
   httpd.get('/auth/wahoocb', wahoo.authCb)
   completeRoute('/auth/wahoo/complete', 'Wahoo', (user, code, state) => wahoo.complete(user, code, state))

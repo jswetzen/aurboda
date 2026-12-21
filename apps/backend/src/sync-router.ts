@@ -222,15 +222,13 @@ export interface SyncRouterDeps {
   syncGravl?: (user: string, options: { fullResync?: boolean; startDate?: Date }) => Promise<GravlSyncResult>
   getGravlSyncStates?: (user: string) => Promise<ProviderSyncStatus[]>
   resetGravlSyncState?: (user: string) => Promise<void>
-  /** Absent when the Withings integration is not wired (tests); answers null when the user has not connected it. */
-  syncWithings?: (
+  /** Answers null when the user has not connected Withings. */
+  syncWithings: (
     user: string,
     options: { fullResync?: boolean; startDate?: Date },
   ) => Promise<WithingsSyncResult | null>
-  getWithingsSyncStatus?: (
-    user: string,
-  ) => Promise<{ states: ProviderSyncStatus[]; push: WithingsPushStatus }>
-  resetWithingsSyncState?: (user: string) => Promise<void>
+  getWithingsSyncStatus: (user: string) => Promise<{ states: ProviderSyncStatus[]; push: WithingsPushStatus }>
+  resetWithingsSyncState: (user: string) => Promise<void>
   /** Absent when the Home Assistant integration is not wired (tests). */
   syncHomeAssistant?: (
     user: string,
@@ -849,9 +847,6 @@ export const createSyncRouter = (deps: SyncRouterDeps, authMiddleware: AnyMiddle
     async (req, res) => {
       const user = req.user!
       const { full_resync, start_date } = req.body
-      if (!deps.syncWithings) {
-        return res.status(400).json({ error: 'Withings integration is not available', success: false })
-      }
       try {
         const result = await deps.syncWithings(user, {
           fullResync: full_resync,
@@ -872,7 +867,6 @@ export const createSyncRouter = (deps: SyncRouterDeps, authMiddleware: AnyMiddle
     async (req, res) => {
       const user = req.user!
       try {
-        if (!deps.getWithingsSyncStatus) return res.json({ states: [], success: true })
         const { push, states } = await deps.getWithingsSyncStatus(user)
         res.json({ push, states, success: true })
       } catch (error) {
@@ -885,7 +879,7 @@ export const createSyncRouter = (deps: SyncRouterDeps, authMiddleware: AnyMiddle
   router.delete<ParamsDictionary, SyncResponse>('/withings/state', authMiddleware, async (req, res) => {
     const user = req.user!
     try {
-      await deps.resetWithingsSyncState?.(user)
+      await deps.resetWithingsSyncState(user)
       res.json({ success: true })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error'

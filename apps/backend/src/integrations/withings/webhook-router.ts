@@ -1,8 +1,9 @@
 /**
  * Receives Withings data notifications. They are unsigned, so one is never trusted beyond "go look": it is
  * answered 200 at once (an unknown user and an unreadable body too, so Withings neither retries nor learns which
- * ids exist), and a mapped user gets a debounced pull with their own token. A profile notice of unlink or delete
- * only makes the grant be checked with Withings.
+ * ids exist), and a mapped user gets a debounced pull with their own token: at most a minute after the first of a
+ * stream of notifications, and at least a minute after the last pull a notification started. A profile notice of
+ * unlink or delete only makes the grant be checked with Withings.
  */
 
 import { type WebhookOk, type WithingsNotifyBody, withingsNotifyBodySchema } from '@aurboda/api-spec'
@@ -11,6 +12,8 @@ import { auditError, auditInfo } from '../../services/audit-log.ts'
 import { type TypedRouter, typedRouter } from '../../typed-router.ts'
 
 const DEBOUNCE_MS = 5000
+const MAX_WAIT_MS = 60_000
+const MIN_SYNC_INTERVAL_MS = 60_000
 const PROFILE_APPLI = 46
 
 export interface WithingsWebhookRouterDeps {
@@ -21,12 +24,18 @@ export interface WithingsWebhookRouterDeps {
   auditError?: typeof auditError
   logInfo?: (message: string) => void
   debounceMs?: number
+  /** The longest a stream of notifications may put a pull off. */
+  maxWaitMs?: number
+  /** The least time between two pulls notifications start for one user. */
+  minSyncIntervalMs?: number
+  now?: () => number
 }
 
 export type WithingsWebhookRouter = TypedRouter & { clearPendingWebhookSyncs: () => void }
 
 interface Pending {
   timeout: NodeJS.Timeout
+  firstAt: number
   window?: { start: Date; end: Date }
 }
 
@@ -47,21 +56,30 @@ export const createWithingsWebhookRouter = (deps: WithingsWebhookRouterDeps): Wi
   const error = deps.auditError ?? auditError
   const logInfo = deps.logInfo ?? ((message: string) => console.info(message))
   const debounceMs = deps.debounceMs ?? DEBOUNCE_MS
+  const maxWaitMs = deps.maxWaitMs ?? MAX_WAIT_MS
+  const minSyncIntervalMs = deps.minSyncIntervalMs ?? MIN_SYNC_INTERVAL_MS
+  const now = deps.now ?? Date.now
   const pending = new Map<string, Pending>()
+  const lastRunAt = new Map<string, number>()
 
   const schedule = (
     key: string,
     run: (window?: { start: Date; end: Date }) => Promise<void>,
-    window?: { start: Date; end: Date },
+    options: { window?: { start: Date; end: Date }; minIntervalMs?: number } = {},
   ): void => {
     const existing = pending.get(key)
     if (existing) clearTimeout(existing.timeout)
-    const merged = joinWindows(existing?.window, window)
+    const at = now()
+    const firstAt = existing?.firstAt ?? at
+    const merged = joinWindows(existing?.window, options.window)
+    const notBefore = (lastRunAt.get(key) ?? -Infinity) + (options.minIntervalMs ?? 0)
+    const due = Math.max(Math.min(at + debounceMs, firstAt + maxWaitMs), notBefore)
     const timeout = setTimeout(() => {
       pending.delete(key)
+      lastRunAt.set(key, now())
       void run(merged)
-    }, debounceMs)
-    pending.set(key, { timeout, window: merged })
+    }, due - at)
+    pending.set(key, { firstAt, timeout, window: merged })
   }
 
   const scheduleSync = (username: string, window?: { start: Date; end: Date }): void =>
@@ -69,6 +87,7 @@ export const createWithingsWebhookRouter = (deps: WithingsWebhookRouterDeps): Wi
       `${username}:sync`,
       async (merged) => {
         try {
+          await info(username, 'sync', 'Withings notification: syncing')
           await deps.syncWithingsForUser(username, merged)
         } catch (failure) {
           await error(username, 'sync', 'Notification-triggered Withings sync failed', {
@@ -76,7 +95,7 @@ export const createWithingsWebhookRouter = (deps: WithingsWebhookRouterDeps): Wi
           })
         }
       },
-      window,
+      { minIntervalMs: minSyncIntervalMs, window },
     )
 
   const scheduleGrantCheck = (username: string): void =>
@@ -91,6 +110,7 @@ export const createWithingsWebhookRouter = (deps: WithingsWebhookRouterDeps): Wi
   router.clearPendingWebhookSyncs = (): void => {
     for (const { timeout } of pending.values()) clearTimeout(timeout)
     pending.clear()
+    lastRunAt.clear()
   }
 
   router.get<Record<string, never>, WebhookOk>('/', (_req, res) => {
@@ -112,7 +132,6 @@ export const createWithingsWebhookRouter = (deps: WithingsWebhookRouterDeps): Wi
         logInfo(`Withings notification (appli ${appli}) for an unknown user ignored`)
         return
       }
-      await info(username, 'sync', `Withings notification: appli ${appli}${action ? ` ${action}` : ''}`)
       if (appli === PROFILE_APPLI) {
         if (action === 'unlink' || action === 'delete') scheduleGrantCheck(username)
         return

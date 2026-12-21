@@ -15,6 +15,7 @@ import {
   initializeSchema,
   markOAuthTokenRefused,
   schemaInitialized,
+  setDropboxAccountEmail,
   upsertOAuthToken,
 } from '../../db/index.ts'
 import { auditWarn } from '../../services/audit-log.ts'
@@ -62,16 +63,19 @@ export interface DropboxApiError extends Error {
   status: number
   /** Dropbox's `error_summary`, e.g. `path/not_found/..`, or the OAuth `error` code. */
   summary: string
+  /** A 429's `Retry-After`, in seconds. */
+  retry_after_seconds?: number
 }
 
 export const isDropboxApiError = (error: unknown): error is DropboxApiError =>
   error instanceof Error && error.name === 'DropboxApiError'
 
-const dropboxApiError = (status: number, summary: string): DropboxApiError =>
+const dropboxApiError = (status: number, summary: string, retryAfterSeconds?: number): DropboxApiError =>
   Object.assign(new Error(`Dropbox API ${status}${summary ? ` — ${summary}` : ''}`), {
     name: 'DropboxApiError',
     status,
     summary,
+    ...(retryAfterSeconds !== undefined ? { retry_after_seconds: retryAfterSeconds } : {}),
   })
 
 /** Dropbox requires `Dropbox-API-Arg` to be JSON with every non-ASCII character escaped. */
@@ -92,6 +96,7 @@ export interface DropboxClientDeps {
   markOAuthTokenRefused: (user: string, provider: string, refreshToken?: string) => Promise<void>
   clearSyncAuthFailures: (user: string, providers: string[]) => Promise<void>
   ensureUserSchema: (user: string) => Promise<void>
+  setAccountEmail: (user: string, email: string | null) => Promise<void>
   auditWarn: typeof auditWarn
   now: () => Date
 }
@@ -107,6 +112,7 @@ const defaultDeps = (): DropboxClientDeps => ({
   getOAuthToken,
   markOAuthTokenRefused,
   now: () => new Date(),
+  setAccountEmail: setDropboxAccountEmail,
   upsertOAuthToken,
 })
 
@@ -129,6 +135,14 @@ const errorSummaryOf = async (response: globalThis.Response): Promise<string> =>
   return text.slice(0, 200)
 }
 
+const retryAfterSecondsOf = (response: globalThis.Response): number | undefined => {
+  const seconds = Number(response.headers.get('Retry-After') ?? '')
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined
+}
+
+const responseError = async (response: globalThis.Response): Promise<DropboxApiError> =>
+  dropboxApiError(response.status, await errorSummaryOf(response), retryAfterSecondsOf(response))
+
 export const dropboxRedirectUri = (apiBaseUrl: string): string => `${apiBaseUrl}/auth/dropboxcb`
 
 export const dropboxClient = (
@@ -146,7 +160,7 @@ export const dropboxClient = (
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       method: 'POST',
     })
-    if (!response.ok) throw dropboxApiError(response.status, await errorSummaryOf(response))
+    if (!response.ok) throw await responseError(response)
     return (await response.json()) as TokenResponse
   }
 
@@ -169,7 +183,7 @@ export const dropboxClient = (
       },
       method: 'POST',
     })
-    if (!response.ok) throw dropboxApiError(response.status, await errorSummaryOf(response))
+    if (!response.ok) throw await responseError(response)
     return (await response.json()) as T
   }
 
@@ -191,6 +205,11 @@ export const dropboxClient = (
       }
       throw error
     }
+  }
+
+  const getAccountEmail = async (token: string): Promise<string | undefined> => {
+    const account = await rpc<{ email?: unknown }>('/users/get_current_account', token, null)
+    return typeof account.email === 'string' ? account.email : undefined
   }
 
   const getAccessToken = async (user: string): Promise<string> => {
@@ -282,6 +301,8 @@ export const dropboxClient = (
         })
         await storeGrant(user, token)
         await deps.clearSyncAuthFailures(user, [DROPBOX_PROVIDER])
+        const email = await getAccountEmail(token.access_token).catch(() => undefined)
+        await deps.setAccountEmail(user, email ?? null).catch(() => undefined)
         return { ok: true }
       } catch (failure) {
         const message = failure instanceof Error ? failure.message : String(failure)
@@ -305,6 +326,7 @@ export const dropboxClient = (
       }
       await deps.deleteOAuthToken(user, DROPBOX_PROVIDER)
       await deps.clearSyncAuthFailures(user, [DROPBOX_PROVIDER])
+      await deps.setAccountEmail(user, null)
     },
 
     listFolder(token: string, folderPath: string): Promise<DropboxListPage> {
@@ -324,14 +346,11 @@ export const dropboxClient = (
         headers: { Authorization: `Bearer ${token}`, 'Dropbox-API-Arg': dropboxApiArg({ path }) },
         method: 'POST',
       })
-      if (!response.ok) throw dropboxApiError(response.status, await errorSummaryOf(response))
+      if (!response.ok) throw await responseError(response)
       return new Uint8Array(await response.arrayBuffer())
     },
 
-    async getAccountEmail(token: string): Promise<string | undefined> {
-      const account = await rpc<{ email?: unknown }>('/users/get_current_account', token, null)
-      return typeof account.email === 'string' ? account.email : undefined
-    },
+    getAccountEmail,
   }
 }
 

@@ -377,6 +377,8 @@ export const systemTables: Record<string, string> = {
     )
   `,
 
+  dropbox_folder_account_email: `ALTER TABLE dropbox_folder ADD COLUMN IF NOT EXISTS account_email TEXT`,
+
   // Wahoo workouts a sync pass settled: imported, without a file (yet), or failed with its attempt count.
   wahoo_workouts: `
     CREATE TABLE IF NOT EXISTS wahoo_workouts (

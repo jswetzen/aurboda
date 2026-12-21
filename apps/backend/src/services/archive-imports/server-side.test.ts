@@ -33,10 +33,10 @@ describe('serverSideActivityFileImports', () => {
       },
     }) as unknown as ArchiveImportDeps
 
-  test('start opens an activity_files run', async () => {
+  test('start opens an activity_files run of its origin', async () => {
     const d = deps()
-    expect(await serverSideActivityFileImports(d).start('alice')).toBe(RUN_ID)
-    expect(d.db.createRun).toHaveBeenCalledWith('alice', 'activity_files')
+    expect(await serverSideActivityFileImports(d).start('alice', 'dropbox')).toBe(RUN_ID)
+    expect(d.db.createRun).toHaveBeenCalledWith('alice', 'activity_files', 'dropbox')
   })
 
   test('recordFailed stores a failed item', async () => {
