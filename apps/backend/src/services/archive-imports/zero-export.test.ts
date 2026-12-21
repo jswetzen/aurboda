@@ -121,9 +121,47 @@ describe('parseZeroFirestore', () => {
     })
   })
 
-  test('is null for JSON that is not an array, and finds no fasts in an array of other records', () => {
-    expect(parseZeroFirestore('{"fasts": []}')).toBeNull()
-    expect(parseZeroFirestore('[{"weight": 80}]')).toEqual({ fasts: [], ongoing: 0, unreadable: 0 })
+  test('reads the same from collections of { id, data } documents', () => {
+    const documents = FIRESTORE.filter((record) => typeof record === 'object').map((data, i) => ({
+      data,
+      id: `document-${i}`,
+    }))
+    const text = JSON.stringify({
+      challengeParticipations: [{ data: { goal: 7, id: 'challenge-1', isActive: false }, id: 'challenge-1' }],
+      fasts: [...documents, { data: { pickedPhases: null }, id: 'empty' }],
+    })
+    expect(parseZeroFirestore(text)).toEqual(parseZeroFirestore(JSON.stringify(FIRESTORE)))
+  })
+
+  test('takes the id of a record without one from its document, or the key it is under', () => {
+    const record = fast({ end: '2024-03-06T10:00:00Z', start: '2024-03-05T18:00:00Z' })
+    const ids = (value: unknown) => parseZeroFirestore(JSON.stringify(value)).fasts.map((found) => found.id)
+    expect(ids({ fasts: [{ data: record, id: 'document-1' }] })).toEqual(['document-1'])
+    expect(ids({ users: { fasts: { 'key-1': record } } })).toEqual(['key-1'])
+    expect(parseZeroFirestore(JSON.stringify([record]))).toMatchObject({ fasts: [], unreadable: 1 })
+  })
+
+  test.each([
+    ['epoch seconds', 1709661600, 1709719200],
+    ['epoch milliseconds', 1709661600000, 1709719200000],
+    ['Firestore timestamps', { _nanoseconds: 0, _seconds: 1709661600 }, { nanos: 0, seconds: 1709719200 }],
+  ])('reads %s, and names in snake_case', (_name, start, end) => {
+    const record = { end_with_seconds: end, goal: goal(16), id: 'a', is_ended: true, start }
+    expect(parseZeroFirestore(JSON.stringify([record])).fasts).toEqual([
+      {
+        end: new Date('2024-03-06T10:00:00Z'),
+        goal_hours: 16,
+        id: 'a',
+        start: new Date('2024-03-05T18:00:00Z'),
+      },
+    ])
+  })
+
+  test('finds no fasts in other records', () => {
+    const none = { fasts: [], ongoing: 0, unreadable: 0 }
+    expect(parseZeroFirestore('{"fasts": []}')).toEqual(none)
+    expect(parseZeroFirestore('[{"weight": 80}]')).toEqual(none)
+    expect(parseZeroFirestore('null')).toEqual(none)
   })
 
   test('throws on text that is not JSON', () => {

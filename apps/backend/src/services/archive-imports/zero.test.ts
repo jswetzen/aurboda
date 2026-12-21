@@ -130,11 +130,11 @@ describe('Zero import', () => {
     const { send } = await start()
 
     expect(await send('a/firestore.json', '{"users": []}')).toMatchObject({
-      message: "No fasts: this is not Zero's firestore.json",
+      message: 'No fasts; nothing in the file looks like a fast, so Zero may have changed its export',
       outcome: 'skipped',
     })
     expect(await send('b/firestore.json', '[{"weight": 80}]')).toMatchObject({
-      message: 'No fasts',
+      message: 'No fasts; nothing in the file looks like a fast, so Zero may have changed its export',
       outcome: 'skipped',
     })
     expect(await send('c/firestore.json', 'not json')).toMatchObject({ outcome: 'failed' })

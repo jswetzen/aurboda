@@ -992,7 +992,9 @@ The fasts logged in the [Zero](https://zerolongevity.com/) fasting app, with the
 ### What is read
 
 Only `firestore.json`, in `data/zero-fasting-data_<id>/` (matched by name at any depth; what macOS adds to a ZIP is
-left out). It is one JSON array of records of many kinds with no type field. A **fast** is a record with a
+left out). It holds records of many kinds, laid out differently from one export to
+the next: one flat array in early 2026, `{ <collection>: [{ id, data }] }` in December 2026. So the import looks for
+fasts at any depth and tells them by their fields. A **fast** is a record with a
 `startTimeZone`, or with both a `goal` and `isEnded`; meal windows, mood check-ins, badges, challenges, settings and
 billing events are left alone. Of a fast, the import reads `id`, `start`, `endWithSeconds` (or `end`, rounded to
 the minute, on records that lack it), `isEnded` and `goal.hours`.
@@ -1010,8 +1012,11 @@ running when the export was made (`isEnded` false), a fast without a readable st
 starts are left out and counted in the message: `<n> fasts imported, <m> already in Aurboda; <k> ongoing fasts left
 out`. A fast listed twice is stored once.
 
-There is no index: the file is one item, keyed on its path. A file that is not a JSON array is skipped (`No fasts:
-this is not Zero's firestore.json`), and one that is not JSON fails.
+Times may be ISO strings, epoch numbers or Firestore timestamp objects, and field names camelCase or snake_case. A
+record without its own `id` takes that of the document holding it, or the key it is under.
+
+There is no index: the file is one item, keyed on its path. A file where nothing looks like a fast is skipped, with
+a message saying that Zero may have changed its export, and one that is not JSON fails.
 
 ### Not imported
 

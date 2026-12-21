@@ -6,6 +6,7 @@ import { attempt, settle, tallied, unchanged } from './outcomes.ts'
 import { parseZeroFirestore, type ZeroFast } from './zero-export.ts'
 
 const SOURCE = 'zero'
+const NO_RECORDS = 'nothing in the file looks like a fast, so Zero may have changed its export'
 const EXTENDED_AFTER_MS = 24 * 3600_000
 
 const joined = (...parts: (string | undefined)[]): string | undefined => {
@@ -38,12 +39,13 @@ const fastActivity = (fast: ZeroFast, activityType: string) =>
  */
 const importFile = async (ctx: ArchiveImportContext, bytes: Uint8Array): Promise<FileOutcome> => {
   const parsed = parseZeroFirestore(new TextDecoder().decode(bytes))
-  if (!parsed) return { message: "No fasts: this is not Zero's firestore.json", outcome: 'skipped' }
   const note = joined(
     counted(parsed.ongoing, 'ongoing fasts left out'),
     counted(parsed.unreadable, 'fasts without a readable start and end left out'),
   )
-  if (parsed.fasts.length === 0) return { message: joined('No fasts', note), outcome: 'skipped' }
+  if (parsed.fasts.length === 0) {
+    return { message: joined('No fasts', note ?? NO_RECORDS), outcome: 'skipped' }
+  }
   const activityType = await ctx.deps.zero.landCatalogActivityType(ctx.user, 'fasting')
   if (!activityType) return { message: 'Aurboda has no fasting activity type', outcome: 'failed' }
 
