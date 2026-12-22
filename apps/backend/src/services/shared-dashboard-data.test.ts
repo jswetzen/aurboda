@@ -1472,6 +1472,41 @@ describe('resolveDashboardData: a journal chart', () => {
     })
   })
 
+  test('gives visitors the daily averages only when the chart shows them', async () => {
+    const daily_values = [{ date: '2026-03-01', value: 80.5 }]
+    const history = [{ date: '2026-03-01', value: 80 }]
+    vi.mocked(getTrend).mockImplementation(async (_user, input) => ({
+      aggregation: 'mean',
+      current_value: 80,
+      ...(input.include_daily ? { daily_values } : {}),
+      display_period: 'daily',
+      display_unit: 'kg',
+      half_life_days: 7,
+      history,
+      lookback_days: 30,
+      pattern: 'weight',
+      source_type: 'metric',
+    }))
+    const dataOf = async (extra: { outlier_threshold?: number; show_daily?: boolean }) =>
+      (
+        await resolveDashboardData(
+          'alice',
+          board({
+            config: { pattern: 'weight', source_type: 'metric', ...extra },
+            id: 'trend',
+            type: 'trend_chart',
+          }),
+        )
+      ).trend
+
+    expect(await dataOf({})).toEqual({ data: { current_value: 80, history }, type: 'trend_chart' })
+    expect(await dataOf({ outlier_threshold: 2, show_daily: true })).toEqual({
+      data: { current_value: 80, daily_values, history },
+      type: 'trend_chart',
+    })
+    expect(getTrend).toHaveBeenLastCalledWith('alice', expect.objectContaining({ outlier_threshold: 2 }))
+  })
+
   test('passes the journal filters to the trend and masks a single @tags field, (none) and Other included', async () => {
     vi.mocked(getTrend).mockResolvedValue({
       aggregation: 'count',

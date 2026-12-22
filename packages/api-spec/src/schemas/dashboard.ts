@@ -7,7 +7,7 @@ import { activityImpactTypeSchema } from './correlations.ts'
 import { JOURNAL_BREAKDOWN_NOTE, journalChartFilterShape } from './journal-chart.ts'
 import { mediaPlaySourceSchema } from './media.ts'
 import { ianaTimezoneSchema } from './timezone.ts'
-import { trendMeasureShape, trendMissingDaysSchema } from './trends.ts'
+import { trendMeasureShape, trendMissingDaysSchema, trendOutlierThresholdSchema } from './trends.ts'
 
 export const builtinDashboardMetrics = [
   'hrv_7day',
@@ -133,7 +133,10 @@ export const trendChartConfigSchema = z
       .enum(['daily', 'weekly', 'monthly'])
       .optional()
       .meta({ description: 'Display period for rate' }),
-    half_life_days: z.number().int().positive().optional().meta({ description: 'EMA half-life in days' }),
+    half_life_days: z.number().int().positive().optional().meta({
+      description:
+        'EMA half-life in days; defaults to 7 for the weight metric and 15 otherwise (120 for a measure on the web)',
+    }),
     lookback_days: chartLookbackDaysSchema
       .optional()
       .meta({ description: `Days of data to analyze; ${chartLookbackAllTimeNote}` }),
@@ -143,6 +146,11 @@ export const trendChartConfigSchema = z
       .min(1)
       .optional()
       .meta({ description: "Tag pattern (regex) or metric name; not used by the 'journal' source" }),
+    outlier_threshold: trendOutlierThresholdSchema.optional(),
+    show_daily: z.boolean().optional().meta({
+      description:
+        "Metric averages: draw each measured day's unsmoothed average as a dot behind the trend line. Off when absent; on a shared board, visitors then receive the daily averages too",
+    }),
     since: chartSinceSchema,
     source_type: z
       .enum(['tag', 'metric', 'activity_type', 'journal'])
@@ -228,7 +236,7 @@ export const combinedChartBarsLayerSchema = barChartConfigSchema
   .meta({ description: 'Bars of a bar chart source', id: 'CombinedChartBarsLayer' })
 
 export const combinedChartTrendLayerSchema = trendChartConfigSchema
-  .omit(widgetOnlyFields)
+  .omit({ ...widgetOnlyFields, show_daily: true })
   .extend({
     color: z.string().optional().meta({ description: 'Line color (CSS color)' }),
     kind: z.literal('trend'),

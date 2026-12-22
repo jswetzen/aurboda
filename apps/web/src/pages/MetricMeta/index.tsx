@@ -27,6 +27,7 @@ import {
 } from '../../state/api'
 import { TREND_COLORS } from '../../theme'
 import { buildChartUrl } from '../../utils/chart-url'
+import { halfLifeDefault } from '../../utils/half-life'
 import {
   METRIC_BETTER_OPTIONS,
   METRIC_KIND_OPTIONS,
@@ -541,7 +542,8 @@ export function MetricMeta() {
   const trendParams: FetchTrendParams = {
     aggregation: trendAggregation,
     display_period: 'daily',
-    half_life_days: 15,
+    half_life_days: halfLifeDefault({ pattern: metricName, source_type: 'metric' }),
+    include_daily: trendAggregation === 'mean',
     lookback_days: lookback,
     pattern: metricName,
     source_type: 'metric',
@@ -613,7 +615,11 @@ export function MetricMeta() {
               href={`/chart?source_type=metric&pattern=${encodeURIComponent(metricName)}&lookback_days=${lookback}&aggregation=${trendAggregation}`}
               style={{ display: 'block' }}
             >
-              <MiniTrendChart data={trendQuery.data.history} color={TREND_COLORS.metric} />
+              <MiniTrendChart
+                data={trendQuery.data.history}
+                dailyValues={trendQuery.data.daily_values}
+                color={TREND_COLORS.metric}
+              />
             </a>
           </>
         )}

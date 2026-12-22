@@ -164,7 +164,14 @@ describe('trendFetchParams', () => {
     expect(trendFetchParams({ pattern: 'weight', source_type: 'metric' }, 30)).toMatchObject({
       aggregation: 'mean',
       display_period: 'monthly',
+      half_life_days: 7,
     })
+  })
+
+  test('passes the outlier threshold on', () => {
+    expect(
+      trendFetchParams({ outlier_threshold: 2, pattern: 'weight', source_type: 'metric' }, 30),
+    ).toMatchObject({ outlier_threshold: 2 })
   })
 
   test('explicit values win over the defaults', () => {
