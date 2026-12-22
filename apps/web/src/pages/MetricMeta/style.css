@@ -525,3 +525,30 @@ ul.metric-meta-links li {
   font-size: 0.85rem;
   color: var(--color-text-muted-2);
 }
+
+.implied-intake .metric-meta-section-header {
+  gap: 0.75rem;
+}
+
+.implied-intake .metric-meta-trend-value {
+  flex-wrap: wrap;
+}
+
+.implied-intake .metric-meta-field-label {
+  min-width: 180px;
+}
+
+.implied-intake-reasons {
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
+  color: var(--color-text-default-2);
+}
+
+.implied-intake-reasons p {
+  margin: 0 0 0.25rem;
+}
+
+.implied-intake-reasons ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}

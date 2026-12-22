@@ -230,3 +230,81 @@ describe('GET /sleep-debt', () => {
     expect(res.status).toBe(400)
   })
 })
+
+describe('GET /metrics/implied-intake', () => {
+  beforeAll(async () => {
+    await startTestDb()
+  }, CONTAINER_TIMEOUT)
+
+  afterAll(async () => {
+    await stopTestDb()
+  })
+
+  beforeEach(async () => {
+    await cleanTestDb()
+  })
+
+  const days = Array.from({ length: 14 }, (_, i) => `2026-06-${String(i + 1).padStart(2, '0')}`)
+  const seed = async (user: string) =>
+    insertTimeSeries(
+      user,
+      days.flatMap((day, i) => [
+        { metric: 'weight', source: 'manual', time: new Date(`${day}T06:00:00Z`), value: 80 - 0.05 * i },
+        { metric: 'calories_total', source: 'garmin', time: new Date(`${day}T00:00:00Z`), value: 2500 },
+        { metric: 'calories_total', source: 'aurboda', time: new Date(`${day}T00:00:00Z`), value: 3000 },
+      ]),
+    )
+
+  test('is not captured by /metrics/:metric and answers the estimate from the chosen energy source', async () => {
+    const user = getTestUser()
+    await seed(user)
+    const request = supertest(buildApp(user))
+    const query = { date: '2026-06-14', window_days: '14' }
+
+    const own = await request.get('/metrics/implied-intake').query(query)
+    expect(own.status).toBe(200)
+    expect(own.body).toMatchObject({
+      data: { energy_source: 'aurboda', trusted: true, value: 2615, window_start: '2026-06-01' },
+      success: true,
+    })
+
+    await upsertUserSettings(user, { energy_source: 'garmin' })
+    const garmin = await request.get('/metrics/implied-intake').query(query)
+    expect(garmin.body.data).toMatchObject({ energy_source: 'garmin', expenditure: 2500, value: 2115 })
+  })
+
+  test('leaves out flagged activities unless include_flagged', async () => {
+    const user = getTestUser()
+    await seed(user)
+    await insertActivity(user, {
+      activity_type: 'nap',
+      data: { exclude_from_baseline: true },
+      end_time: new Date('2026-06-04T12:00:00Z'),
+      source: 'aurboda',
+      start_time: new Date('2026-06-03T12:00:00Z'),
+    })
+    const request = supertest(buildApp(user))
+    const query = { date: '2026-06-14', window_days: '14' }
+
+    const left = await request.get('/metrics/implied-intake').query(query)
+    expect(left.body.data).toMatchObject({
+      excluded_days: 2,
+      flagged_exclusion: { excluded_days: 2, excluded_points: 1 },
+      n_weigh_ins: 13,
+    })
+    const kept = await request.get('/metrics/implied-intake').query({ ...query, include_flagged: 'true' })
+    expect(kept.body.data).toMatchObject({ excluded_days: 0, n_weigh_ins: 14 })
+  })
+
+  test.each([
+    { window_days: '13' },
+    { window_days: '43' },
+    { window_days: 'x' },
+    { date: '2026-6-1' },
+    { date: '2999-01-01' },
+  ])('answers 400 for %j', async (query) => {
+    const res = await supertest(buildApp(getTestUser())).get('/metrics/implied-intake').query(query)
+    expect(res.status).toBe(400)
+    expect(res.body.success).toBe(false)
+  })
+})

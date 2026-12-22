@@ -16,6 +16,9 @@ import {
   type DeleteMetricQuery,
   deleteMetricQuerySchema,
   type DeleteMetricResponse,
+  type ImpliedIntakeQuery,
+  impliedIntakeQuerySchema,
+  type ImpliedIntakeResponse,
   type LatestMetricResponse,
   type LatestSleepResponse,
   type MergeCustomMetricBody,
@@ -45,6 +48,8 @@ import type { MetricType } from '../schema.ts'
 import { auditError, auditInfo } from '../services/audit-log.ts'
 import { computeAndStoreCalories, computeAndStoreCaloriesAll } from '../services/calorie-computation.ts'
 import { mergeCustomMetricService } from '../services/custom-metrics.ts'
+import { defaultImpliedIntakeDeps } from '../services/implied-intake/deps.ts'
+import { getImpliedIntake } from '../services/implied-intake/load.ts'
 import { getLatestSleep } from '../services/latest-sleep.ts'
 import {
   addCustomMetric,
@@ -106,6 +111,17 @@ export const createMetricsRouter = (
         { customMetrics, exclude, excludeFlagged: exclude_flagged, tz },
       )
       res.json({ ...result, success: true })
+    },
+  )
+
+  router.get<Record<string, never>, ImpliedIntakeResponse, unknown, ImpliedIntakeQuery>(
+    '/metrics/implied-intake',
+    authMiddleware,
+    validateQuery(impliedIntakeQuerySchema),
+    async (req, res) => {
+      const result = await getImpliedIntake(req.user!, req.query, defaultImpliedIntakeDeps())
+      if (!result.success) return res.status(400).json(result)
+      res.json(result)
     },
   )
 

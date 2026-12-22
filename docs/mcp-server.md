@@ -225,6 +225,14 @@ See [Metric catalogue](features/metric-catalog.md). A catalogue metric is added 
 | `add_metrics_bulk`    | The same `unit`, per item                                                                                                                                                                                                        |
 | `add_custom_metric`   | With an alias of a catalogue metric (`ldl`) it creates nothing and answers with the built-in metric to use instead; `separate_metric: true` creates the metric anyway                                                            |
 
+### Estimated intake tools
+
+See [Estimated intake](features/implied-intake.md).
+
+| Tool                 | What it does                                                                                                                                                                                                                                                                                                                        |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_implied_intake` | Calorie intake per day estimated from the weight trend and the calories burned over the `window_days` (14 to 42, default 28) local days ending on `date` (default today), with its 80% interval, whether to rely on it (`trusted`, `untrusted_reasons`) or why there is none (`missing`), the same as `GET /metrics/implied-intake` |
+
 ### Comment tools
 
 Comments (stored as "notes") hang off anything, or off a bare point in time or a
@@ -545,6 +553,7 @@ The following metrics are available for querying and manual entry:
 | `strength_score_<group>`   | points      | Strength score of one group               |
 | `ffmi`                     | kg/m²       | Fat-free mass index (read only)           |
 | `ffmi_normalized`          | kg/m²       | Fat-free mass index, normalized to 1.80 m |
+| `implied_intake`           | kcal        | Estimated calorie intake (read only)      |
 | `fitness_score`            | points      | Fitness scorecard score (read only)       |
 
 The weather metrics are hourly rows with source `open_meteo`, written by the [weather sync](open-meteo.md).
@@ -555,6 +564,9 @@ are chest, shoulders, back, biceps, triceps, quadriceps, hamstrings and glutes (
 
 The fat-free mass index metrics are calculated by Aurboda from weight, body fat, lean body mass and
 height, and cannot be written or deleted either (see [Fat-free mass index](features/fat-free-mass-index.md)).
+
+The estimated intake metric is calculated by Aurboda from weight and total calories, and cannot be
+written or deleted either (see [Estimated intake](features/implied-intake.md)).
 
 The fitness score metric is calculated by Aurboda from the user's fitness scorecard, and cannot be
 written or deleted either (see [Fitness scorecard](features/fitness-scorecard.md#the-stored-score)).

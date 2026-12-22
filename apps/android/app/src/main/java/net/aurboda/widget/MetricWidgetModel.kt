@@ -70,6 +70,7 @@ val BUILTIN_SPARKLINE_METRICS: List<Pair<String, String>> =
         "strength_score_glutes" to "Strength Score (Glutes)",
         "ffmi" to "Fat-Free Mass Index",
         "ffmi_normalized" to "Fat-Free Mass Index (Normalized)",
+        "implied_intake" to "Estimated Intake",
         "fitness_score" to "Fitness Score",
     )
 

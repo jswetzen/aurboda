@@ -307,6 +307,8 @@ import {
   raiseGoalStreakNotifications,
 } from './services/goal-streak-notifications.ts'
 import { createGuardedFetch } from './services/guarded-fetch.ts'
+import { defaultImpliedIntakeMetricsDeps } from './services/implied-intake/deps.ts'
+import { refreshImpliedIntakeMetric } from './services/implied-intake/refresh.ts'
 import { createInvitationAuth } from './services/invitation.ts'
 import { createJoinedChallengeDeps, readRemoteHost } from './services/joined-challenge.ts'
 import { createLiveHub } from './services/live-hub.ts'
@@ -1519,6 +1521,7 @@ const main = async () => {
     try {
       const strengthScoreMetricsDeps = defaultStrengthScoreMetricsDeps()
       const ffmiMetricsDeps = defaultFfmiMetricsDeps()
+      const impliedIntakeMetricsDeps = defaultImpliedIntakeMetricsDeps()
       const fitnessScoreMetricDeps = defaultFitnessScoreMetricDeps()
       const workoutEffortsDeps = defaultWorkoutEffortsDeps()
       strengthScoreQueue = await createStrengthScoreQueue(boss, {
@@ -1537,6 +1540,10 @@ const main = async () => {
           {
             label: 'Workout effort metrics',
             refresh: (user) => refreshWorkoutEfforts(user, workoutEffortsDeps),
+          },
+          {
+            label: 'Estimated intake metric',
+            refresh: (user) => refreshImpliedIntakeMetric(user, impliedIntakeMetricsDeps),
           },
           {
             label: 'Fitness score metric',

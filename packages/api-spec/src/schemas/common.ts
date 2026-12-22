@@ -84,6 +84,7 @@ export const validMetrics = [
   'strength_score_glutes',
   'ffmi',
   'ffmi_normalized',
+  'implied_intake',
   'fitness_score',
   'weather_code',
   'weather_temperature',
@@ -118,6 +119,9 @@ export const strengthScoreMetrics = [
 /** Fat-free mass index and its height-normalized form, stored once per local day that has a fat-free mass. */
 export const ffmiMetrics = ['ffmi', 'ffmi_normalized'] as const satisfies readonly MetricType[]
 
+/** The calorie intake estimated from the weight slope and the calories burned, stored once per local day that has one. */
+export const impliedIntakeMetrics = ['implied_intake'] as const satisfies readonly MetricType[]
+
 /** The overall score of the user's fitness scorecard, stored once per local day that has one. */
 export const fitnessScoreMetrics = ['fitness_score'] as const satisfies readonly MetricType[]
 
@@ -128,6 +132,7 @@ export const fitnessScoreMetrics = ['fitness_score'] as const satisfies readonly
 export const computedMetrics: readonly MetricType[] = [
   ...strengthScoreMetrics,
   ...ffmiMetrics,
+  ...impliedIntakeMetrics,
   ...fitnessScoreMetrics,
 ]
 
@@ -361,6 +366,7 @@ export const metricUnits: Record<MetricType, string> = {
   strength_score_glutes: 'points',
   ffmi: 'kg/m²',
   ffmi_normalized: 'kg/m²',
+  implied_intake: 'kcal',
   fitness_score: 'points',
   weather_code: 'wmo',
   weather_temperature: 'celsius',
@@ -556,6 +562,7 @@ export const metricLabels: Record<string, string> = {
   strength_score_glutes: 'Strength Score (Glutes)',
   ffmi: 'Fat-Free Mass Index',
   ffmi_normalized: 'Fat-Free Mass Index (Normalized)',
+  implied_intake: 'Estimated Intake',
   fitness_score: 'Fitness Score',
   weather_code: 'Weather Code (WMO)',
   weather_temperature: 'Outdoor Temperature',
