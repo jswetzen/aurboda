@@ -6,13 +6,13 @@
  * 2009 (before any Withings account). Later syncs ask for what Withings created or changed since a day before the
  * last sync (`lastupdate`), which also catches a late-uploaded or edited measurement of any date.
  *
- * Points are written as the Withings export import writes them, so the two dedupe against each other and a point
- * deleted here is not brought back. Withings asks for at most one poll per 10 minutes per user.
+ * The API's value wins: a point edited in Withings replaces the stored one, a point deleted here is not brought back.
+ * Withings asks for at most one poll per 10 minutes per user.
  */
 
 import type { WithingsSyncResult } from '@aurboda/api-spec'
 
-import { addMinutes, isFuture, max, min, subDays, subMinutes } from 'date-fns'
+import { addMinutes, max, min, subDays, subMinutes } from 'date-fns'
 
 import type { ImportWriteCounts, TimeSeriesPoint } from '../../db/index.ts'
 import type { SyncState } from '../../db/types.ts'
@@ -22,13 +22,14 @@ import type { WithingsMeasureGroup, WithingsMeasureQuery } from './types.ts'
 import {
   getAllSyncStates,
   getSyncState,
-  insertTimeSeriesSkippingEqual,
+  insertTimeSeriesCounted,
   setSyncHistory,
   upsertSyncState,
 } from '../../db/index.ts'
 import { auditError, auditInfo } from '../../services/audit-log.ts'
 import { triggerCalorieComputation } from '../../services/calorie-computation.ts'
 import { withStaleSyncingAsIdle } from '../../services/stale-syncing.ts'
+import { isRateLimited, rateLimitedState } from '../../services/sync-hold.ts'
 import { isWithingsAuthFailure, isWithingsRateLimit, WITHINGS_PROVIDER } from './client.ts'
 import { WITHINGS_MEASURE_TYPE_IDS, withingsMeasurePoints } from './process.ts'
 
@@ -72,11 +73,8 @@ export const defaultWithingsSyncDeps = (): WithingsSyncDeps => ({
   },
   setSyncHistory,
   upsertSyncState,
-  writePoints: (user, points) => insertTimeSeriesSkippingEqual(user, points),
+  writePoints: (user, points) => insertTimeSeriesCounted(user, points),
 })
-
-export const isRateLimited = (state: SyncState | null): boolean =>
-  !!state?.retry_after && state.status === 'rate_limited' && isFuture(state.retry_after)
 
 const unix = (date: Date): number => Math.floor(date.getTime() / 1000)
 
@@ -97,12 +95,25 @@ interface Counts {
   points_written: number
 }
 
+/** The measurement times a sync wrote, earliest to latest. */
+export interface WrittenSpan {
+  from: Date
+  to: Date
+}
+
+/** The sync's result, with the span it wrote when it wrote anything; the span stays off the wire. */
+export type WithingsMeasurementsSync = WithingsSyncResult & { written?: WrittenSpan }
+
+interface Written extends Counts {
+  written?: WrittenSpan
+}
+
 const fetchAndWrite = async (
   user: string,
   client: WithingsClient,
   query: WithingsMeasureQuery,
   deps: WithingsSyncDeps,
-): Promise<Counts> => {
+): Promise<Written> => {
   const token = await client.getAccessToken(user)
   const groups: WithingsMeasureGroup[] = await client.getMeasureGroups(
     token,
@@ -112,11 +123,11 @@ const fetchAndWrite = async (
   const points = withingsMeasurePoints(groups)
   if (points.length === 0) return { groups_processed: groups.length, points_written: 0 }
   const { written } = await deps.writePoints(user, points)
-  if (written > 0) {
-    const times = points.map((point) => point.time)
-    await deps.onWritten(user, min(times), max(times))
-  }
-  return { groups_processed: groups.length, points_written: written }
+  if (written === 0) return { groups_processed: groups.length, points_written: 0 }
+  const times = points.map((point) => point.time)
+  const span = { from: min(times), to: max(times) }
+  await deps.onWritten(user, span.from, span.to)
+  return { groups_processed: groups.length, points_written: written, written: span }
 }
 
 /** The incremental query: changes since a day before the last sync, back to the notified start when earlier. */
@@ -143,10 +154,8 @@ const recordFailure = async (
     const retryAfter = addMinutes(now, RATE_LIMIT_HOLD_MINUTES)
     await deps.upsertSyncState(user, {
       data_type: WITHINGS_DATA_TYPE,
-      error_message: 'Rate limited by the Withings API',
       provider: WITHINGS_PROVIDER,
-      retry_after: retryAfter,
-      status: 'rate_limited',
+      ...rateLimitedState(retryAfter, 'Rate limited by the Withings API'),
     })
     return { ...counts, retry_after: retryAfter.toISOString(), status: 'rate_limited' }
   }
@@ -168,7 +177,7 @@ export const syncWithingsMeasurements = async (
   client: WithingsClient,
   options: WithingsSyncOptions = {},
   deps: WithingsSyncDeps = defaultWithingsSyncDeps(),
-): Promise<WithingsSyncResult> => {
+): Promise<WithingsMeasurementsSync> => {
   const empty: Counts = { groups_processed: 0, points_written: 0 }
   const state = await deps.getSyncState(user, WITHINGS_PROVIDER, WITHINGS_DATA_TYPE)
   if (isRateLimited(state)) {
@@ -193,7 +202,7 @@ export const syncWithingsMeasurements = async (
   })
 
   try {
-    const counts = await fetchAndWrite(user, client, query, deps)
+    const { written, ...counts } = await fetchAndWrite(user, client, query, deps)
     await deps.upsertSyncState(user, {
       data_type: WITHINGS_DATA_TYPE,
       error_message: undefined,
@@ -209,7 +218,7 @@ export const syncWithingsMeasurements = async (
       })
     }
     deps.auditInfo(user, 'sync', 'Withings sync complete', { ...counts })
-    return { ...counts, status: 'success' }
+    return { ...counts, status: 'success', ...(written ? { written } : {}) }
   } catch (error) {
     return recordFailure(user, error, now, deps, empty)
   }
@@ -234,7 +243,13 @@ export const syncWithingsHistoryStep = async (
   const end = state.history_cursor
   const start = max([subDays(end, WITHINGS_WINDOW_DAYS), WITHINGS_HISTORY_START])
   try {
-    const counts = await fetchAndWrite(user, client, rangeQuery(start, end), deps)
+    const { groups_processed, points_written } = await fetchAndWrite(
+      user,
+      client,
+      rangeQuery(start, end),
+      deps,
+    )
+    const counts = { groups_processed, points_written }
     const done = start <= WITHINGS_HISTORY_START
     await deps.setSyncHistory(user, WITHINGS_PROVIDER, WITHINGS_DATA_TYPE, {
       cursor: start,

@@ -4,11 +4,17 @@ import { describe, expect, test, vi } from 'vitest'
 
 import { createWithingsWebhookRouter } from './webhook-router.ts'
 
-const setup = (username: string | null = 'alice', debounceMs = 20) => {
+const setup = (
+  username: string | null = 'alice',
+  debounceMs = 20,
+  { maxWaitMs = 60_000, minSyncIntervalMs = 0 } = {},
+) => {
   const deps = {
     auditError: vi.fn(async () => {}),
     auditInfo: vi.fn(async () => {}),
     debounceMs,
+    maxWaitMs,
+    minSyncIntervalMs,
     getUsernameByWithingsUserId: vi.fn(async () => username),
     logInfo: vi.fn(),
     syncWithingsForUser: vi.fn(async () => {}),
@@ -50,7 +56,41 @@ describe('withings webhook router', () => {
       end: new Date(1766200000 * 1000),
       start: new Date(1766000000 * 1000),
     })
-    expect(deps.auditInfo).toHaveBeenCalledWith('alice', 'sync', 'Withings notification: appli 1')
+    expect(deps.auditInfo).toHaveBeenCalledTimes(1)
+    expect(deps.auditInfo).toHaveBeenCalledWith('alice', 'sync', 'Withings notification: syncing')
+  })
+
+  const notify = (app: express.Express) =>
+    request(app).post('/webhooks/withings').type('form').send({ appli: '1', userid: '1234567' })
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  test('a steady stream of notifications syncs once the longest wait is up', async () => {
+    const { app, deps } = setup('alice', 80, { maxWaitMs: 150 })
+    for (let i = 0; i < 8; i++) {
+      await notify(app)
+      await wait(40)
+    }
+    expect(deps.syncWithingsForUser).toHaveBeenCalled()
+  })
+
+  test('a notification soon after a notified sync waits until the interval is up', async () => {
+    const { app, deps } = setup('alice', 10, { minSyncIntervalMs: 300 })
+    await notify(app)
+    await vi.waitFor(() => expect(deps.syncWithingsForUser).toHaveBeenCalledTimes(1))
+    await notify(app)
+    await wait(100)
+    expect(deps.syncWithingsForUser).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(deps.syncWithingsForUser).toHaveBeenCalledTimes(2), { timeout: 1000 })
+  })
+
+  test('writes no audit row for a notification that starts no sync', async () => {
+    const { app, deps } = setup()
+    await request(app)
+      .post('/webhooks/withings')
+      .type('form')
+      .send({ action: 'update', appli: '46', userid: '1234567' })
+    await settle()
+    expect(deps.auditInfo).not.toHaveBeenCalled()
   })
 
   test('answers 200 and syncs nothing for an unknown user', async () => {
@@ -98,7 +138,7 @@ describe('withings webhook router', () => {
   test('clearPendingWebhookSyncs drops scheduled syncs', async () => {
     const { app, deps, router } = setup('alice', 100)
     await request(app).post('/webhooks/withings').type('form').send({ appli: '1', userid: '1234567' })
-    await vi.waitFor(() => expect(deps.auditInfo).toHaveBeenCalled())
+    await vi.waitFor(() => expect(deps.getUsernameByWithingsUserId).toHaveBeenCalled())
     await new Promise((resolve) => setTimeout(resolve, 5))
     router.clearPendingWebhookSyncs()
     await new Promise((resolve) => setTimeout(resolve, 200))

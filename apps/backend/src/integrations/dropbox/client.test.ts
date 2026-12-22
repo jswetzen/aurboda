@@ -14,7 +14,7 @@ import {
 } from './client.ts'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
-const CREDENTIALS = { appKey: 'app-key', appSecret: 'app-secret' }
+const CREDENTIALS = { clientId: 'app-key', clientSecret: 'app-secret' }
 
 interface Call {
   url: string
@@ -45,6 +45,7 @@ const setup = (
     getOAuthToken: vi.fn(async () => grant),
     markOAuthTokenRefused: vi.fn(async () => {}),
     now: () => NOW,
+    setAccountEmail: vi.fn(async () => {}),
     upsertOAuthToken: vi.fn(async () => {}),
   }
   const client = dropboxClient(async () => credentials, 'https://api.example.org', deps)
@@ -158,6 +159,7 @@ describe('complete', () => {
           refresh_token: 'r',
           scope: 'files.metadata.read',
         }),
+      () => jsonResponse({ email: 'a@example.org' }),
     ])
     expect(await client.complete('alice', 'the-code', state)).toEqual({ ok: true })
     expect(calls[0].url).toBe('https://api.dropboxapi.com/oauth2/token')
@@ -177,6 +179,17 @@ describe('complete', () => {
       scopes: ['files.metadata.read'],
     })
     expect(deps.clearSyncAuthFailures).toHaveBeenCalledWith('alice', ['dropbox'])
+    expect(calls[1].url).toBe('https://api.dropboxapi.com/2/users/get_current_account')
+    expect(deps.setAccountEmail).toHaveBeenCalledWith('alice', 'a@example.org')
+  })
+
+  test('a connection stands when the account email cannot be read', async () => {
+    const { client, deps } = setup([
+      () => jsonResponse({ access_token: 'a', expires_in: 14400, refresh_token: 'r' }),
+      () => jsonResponse({ error_summary: 'boom' }, 500),
+    ])
+    expect(await client.complete('alice', 'the-code', state)).toEqual({ ok: true })
+    expect(deps.setAccountEmail).toHaveBeenCalledWith('alice', null)
   })
 
   test('refuses a sign-in started by another user', async () => {
@@ -257,6 +270,18 @@ describe('file calls', () => {
     expect(isDropboxApiError(error) && error.status === 409 && error.summary).toBe('path/not_found/..')
   })
 
+  test("a 429 keeps Dropbox's Retry-After in seconds", async () => {
+    const { client } = setup([
+      () =>
+        new Response(JSON.stringify({ error_summary: 'too_many_requests/..' }), {
+          headers: { 'Retry-After': '300' },
+          status: 429,
+        }),
+    ])
+    const error = await client.download('tok', 'id:a').catch((e: unknown) => e)
+    expect(isDropboxApiError(error) && error.retry_after_seconds).toBe(300)
+  })
+
   test('download sends the escaped path in Dropbox-API-Arg and answers the bytes', async () => {
     const { calls, client } = setup([() => new Response(new Uint8Array([1, 2, 3]))])
     expect(await client.download('tok', '/Å.fit')).toEqual(new Uint8Array([1, 2, 3]))
@@ -278,6 +303,7 @@ describe('disconnect', () => {
     await client.disconnect('alice')
     expect(calls[0].url).toBe('https://api.dropboxapi.com/2/auth/token/revoke')
     expect(deps.deleteOAuthToken).toHaveBeenCalledWith('alice', 'dropbox')
+    expect(deps.setAccountEmail).toHaveBeenCalledWith('alice', null)
   })
 
   test('deletes the grant even when the revoke fails', async () => {

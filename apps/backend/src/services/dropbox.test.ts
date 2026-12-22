@@ -12,6 +12,7 @@ const setup = ({
   states = [] as SyncState[],
   runPass = vi.fn(async () => done) as DropboxServiceDeps['runPass'],
   email = async (): Promise<string | undefined> => 'a@example.org',
+  storedEmail = null as string | null,
 } = {}) => {
   const deps: DropboxServiceDeps = {
     client: {
@@ -20,10 +21,11 @@ const setup = ({
       getAccountEmail: vi.fn(email),
       isConnected: vi.fn(async () => connected),
     },
-    getFolder: vi.fn(async () => ({ folder_path: '/Apps/WahooFitness' })),
+    getFolder: vi.fn(async () => ({ account_email: storedEmail, folder_path: '/Apps/WahooFitness' })),
     getVisibleSyncStates: vi.fn(async () => states),
     resetSyncState: vi.fn(async () => {}),
     runPass,
+    setAccountEmail: vi.fn(async () => {}),
     setFolderPath: vi.fn(async () => {}),
   }
   return { deps, service: createDropboxService(deps) }
@@ -62,14 +64,21 @@ describe('startSync', () => {
 })
 
 describe('getFolder', () => {
-  test('answers the folder, the connection and the account email', async () => {
-    const { service } = setup()
+  test('answers the folder, the connection and the stored account email without asking Dropbox', async () => {
+    const { deps, service } = setup({ storedEmail: 'kept@example.org' })
     expect(await service.getFolder('alice')).toEqual({
-      account_email: 'a@example.org',
+      account_email: 'kept@example.org',
       connected: true,
       folder_path: '/Apps/WahooFitness',
       success: true,
     })
+    expect(deps.client.getAccountEmail).not.toHaveBeenCalled()
+  })
+
+  test('without a stored email asks Dropbox once and keeps the answer', async () => {
+    const { deps, service } = setup()
+    expect((await service.getFolder('alice')).account_email).toBe('a@example.org')
+    expect(deps.setAccountEmail).toHaveBeenCalledWith('alice', 'a@example.org')
   })
 
   test('leaves the email out when Dropbox does not answer', async () => {

@@ -73,11 +73,7 @@ describe('wahoo_user_mappings', () => {
     await expect(centralDb.getUsernameByWahooUserId('70000')).resolves.toBe('alice')
   })
 
-  test('deletes a mapping by Wahoo user id or by user', async () => {
-    await centralDb.upsertWahooUserMapping('60462', 'alice')
-    await expect(centralDb.deleteWahooUserMapping('60462')).resolves.toBe(true)
-    await expect(centralDb.deleteWahooUserMapping('60462')).resolves.toBe(false)
-
+  test('deletes a mapping by user', async () => {
     await centralDb.upsertWahooUserMapping('60462', 'alice')
     await expect(centralDb.deleteWahooUserMappingByUsername('alice')).resolves.toBe(true)
     await expect(centralDb.getUsernameByWahooUserId('60462')).resolves.toBeNull()

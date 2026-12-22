@@ -34,6 +34,9 @@ describe('sync router', () => {
     resetStravaSyncState: vi.fn().mockResolvedValue(undefined),
     storeMediaPlays: vi.fn().mockResolvedValue({ plays_received: 0, plays_stored: 0 }),
     getStravaSyncStates: vi.fn().mockResolvedValue([]),
+    getWithingsSyncStatus: vi.fn().mockResolvedValue({ push: { status: 'unknown' }, states: [] }),
+    resetWithingsSyncState: vi.fn().mockResolvedValue(undefined),
+    syncWithings: vi.fn().mockResolvedValue(null),
     getSyncStatus: vi.fn().mockResolvedValue({ states: {} }),
     syncStrava: vi.fn().mockResolvedValue({ status: 'syncing' }),
     syncCalendars: vi.fn().mockResolvedValue([]),
@@ -405,11 +408,6 @@ describe('sync router', () => {
       app.use('/sync', createSyncRouter({ ...mockDeps, ...deps }, testAuthMiddleware))
       return app
     }
-
-    test('POST /sync/withings answers 400 when the integration is not wired', async () => {
-      const response = await request(createTestApp()).post('/sync/withings').send({})
-      expect(response.status).toBe(400)
-    })
 
     test('POST /sync/withings passes the options through and returns the result', async () => {
       const result = { groups_processed: 2, points_written: 3, status: 'success' }

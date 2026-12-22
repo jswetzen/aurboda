@@ -34,6 +34,7 @@ const event = (overrides: Record<string, unknown> = {}) => ({
     file: { url: 'https://cdn.wahooligan.com/123.fit' },
     heart_rate_avg: '140.0',
     id: 99,
+    workout: { id: 123, name: 'Morning ride' },
     workout_id: 123,
   },
   ...overrides,
@@ -104,6 +105,7 @@ describe('wahoo webhook router', () => {
     expect(deps.importWorkout).toHaveBeenCalledWith('alice', {
       fileUrl: 'https://cdn.wahooligan.com/123.fit',
       id: 123,
+      name: 'Morning ride',
     })
     expect(deps.auditInfo).toHaveBeenCalledWith('alice', 'sync', 'Wahoo webhook: workout 123')
   })
@@ -124,6 +126,45 @@ describe('wahoo webhook router', () => {
       .send(event({ workout_summary: { id: 99, workout_id: 123 } }))
     await settle()
     expect(deps.importWorkout).toHaveBeenCalledWith('alice', { fileUrl: undefined, id: 123 })
+  })
+
+  test("one user's events are imported one at a time, in the order they came", async () => {
+    const order: string[] = []
+    let release = () => {}
+    const first = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { app } = setup({
+      importWorkout: async (_user, workout) => {
+        order.push(`start ${workout.id}`)
+        if (workout.id === 1) await first
+        order.push(`end ${workout.id}`)
+        return 'imported'
+      },
+    })
+    await request(app)
+      .post('/webhooks/wahoo')
+      .send(event({ workout_summary: { workout_id: 1 } }))
+    await request(app)
+      .post('/webhooks/wahoo')
+      .send(event({ workout_summary: { workout_id: 2 } }))
+    await settle()
+    expect(order).toEqual(['start 1'])
+    release()
+    await settle()
+    expect(order).toEqual(['start 1', 'end 1', 'start 2', 'end 2'])
+  })
+
+  test('a failed import does not hold up the next event', async () => {
+    const importWorkout = vi
+      .fn<WahooWebhookRouterDeps['importWorkout']>()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce('imported')
+    const { app, deps } = setup({ importWorkout })
+    await request(app).post('/webhooks/wahoo').send(event())
+    await request(app).post('/webhooks/wahoo').send(event())
+    await settle()
+    expect(deps.importWorkout).toHaveBeenCalledTimes(2)
   })
 
   test('an import that throws is warned about in the user audit log', async () => {

@@ -1,13 +1,14 @@
-import type { ArchiveImportOutcome, ImportArchiveFileBody } from '@aurboda/api-spec'
+import type { ArchiveImportOutcome } from '@aurboda/api-spec'
 
+import type { ArchiveImportOrigin } from '../../db/index.ts'
 import type { ArchiveImportDeps } from './types.ts'
 
-import { completeArchiveImport, importArchiveFile, startArchiveImport } from './index.ts'
+import { completeArchiveImport, importArchiveBytes, startArchiveImport } from './index.ts'
 
 /** The activity files archive import as a server-side pass (Dropbox, Wahoo) drives it. */
 export interface ServerSideActivityFileImports {
-  /** Opens the run the pass's files go into; answers its id. */
-  start: (user: string) => Promise<string>
+  /** Opens the run the pass's files go into, abandoning only an open run of the same origin; answers its id. */
+  start: (user: string, origin: Exclude<ArchiveImportOrigin, 'manual'>) => Promise<string>
   importFile: (
     user: string,
     runId: string,
@@ -32,9 +33,8 @@ export const serverSideActivityFileImports = (
     }
   },
   importFile: async (user, runId, path, bytes) => {
-    const body: ImportArchiveFileBody = { content_base64: Buffer.from(bytes).toString('base64'), path }
     for (;;) {
-      const result = await importArchiveFile(user, runId, body, deps)
+      const result = await importArchiveBytes(user, runId, path, bytes, deps)
       if (result.ok) return { ok: true, outcome: result.value.outcome }
       if (result.status !== 503) {
         return { error: result.error, ok: false, runClosed: result.status === 404 || result.status === 409 }
@@ -44,5 +44,5 @@ export const serverSideActivityFileImports = (
   },
   recordFailed: (user, runId, key, message) =>
     deps.db.setItemOutcomes(user, runId, [{ key, message, outcome: 'failed' }]),
-  start: async (user) => (await startArchiveImport(user, 'activity_files', deps)).id,
+  start: async (user, origin) => (await startArchiveImport(user, 'activity_files', deps, origin)).id,
 })

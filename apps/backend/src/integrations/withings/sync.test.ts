@@ -6,7 +6,7 @@ import type { WithingsMeasureGroup, WithingsMeasureQuery } from './types.ts'
 
 vi.mock('../../services/calorie-computation.ts', () => ({ triggerCalorieComputation: vi.fn() }))
 
-import { WithingsApiError } from './client.ts'
+import { withingsApiError } from './client.ts'
 import {
   incrementalQuery,
   syncWithingsHistoryStep,
@@ -62,7 +62,12 @@ describe('syncWithingsMeasurements', () => {
     const deps = makeDeps(null)
     const result = await syncWithingsMeasurements('alice', client, {}, deps)
 
-    expect(result).toEqual({ groups_processed: 1, points_written: 1, status: 'success' })
+    expect(result).toEqual({
+      groups_processed: 1,
+      points_written: 1,
+      status: 'success',
+      written: { from: new Date('2026-12-18T07:00:00Z'), to: new Date('2026-12-18T07:00:00Z') },
+    })
     expect(getMeasureGroups.mock.calls[0][1]).toEqual({
       enddate: unix('2026-12-19T10:00:00Z'),
       startdate: unix('2025-12-19T10:00:00Z'),
@@ -90,8 +95,16 @@ describe('syncWithingsMeasurements', () => {
     expect(deps.writePoints).not.toHaveBeenCalled()
   })
 
+  it('answers no written span when every point was there already', async () => {
+    const { client } = makeClient([weighIn('2026-12-18T07:00:00Z')])
+    const deps = makeDeps(synced(), 0)
+    const result = await syncWithingsMeasurements('alice', client, {}, deps)
+    expect(result).toEqual({ groups_processed: 1, points_written: 0, status: 'success' })
+    expect(deps.onWritten).not.toHaveBeenCalled()
+  })
+
   it('holds the sync for ten minutes when Withings answers 601', async () => {
-    const { client } = makeClient(new WithingsApiError('Withings status 601', 601))
+    const { client } = makeClient(withingsApiError('Withings status 601', 601))
     const deps = makeDeps(synced())
     const result = await syncWithingsMeasurements('alice', client, {}, deps)
     expect(result).toMatchObject({ retry_after: '2026-12-19T10:10:00.000Z', status: 'rate_limited' })
@@ -110,7 +123,7 @@ describe('syncWithingsMeasurements', () => {
   })
 
   it('records a refused token as an auth failure', async () => {
-    const { client } = makeClient(new WithingsApiError('Withings status 401', 401))
+    const { client } = makeClient(withingsApiError('Withings status 401', 401))
     const deps = makeDeps(synced())
     const result = await syncWithingsMeasurements('alice', client, {}, deps)
     expect(result.status).toBe('error')

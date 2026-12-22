@@ -72,7 +72,7 @@ const setup = ({
         return next
       }),
     },
-    getFolder: vi.fn(async () => ({ cursor, folder_path: '/Apps/WahooFitness' })),
+    getFolder: vi.fn(async () => ({ account_email: null, cursor, folder_path: '/Apps/WahooFitness' })),
     imports,
     now: () => NOW,
     setCursor: vi.fn(async (_user, _folder, value) => {
@@ -222,6 +222,74 @@ describe('syncDropboxFolder', () => {
     expect((await syncDropboxFolder('alice', deps)).status).toBe('error')
     expect(deps.setCursor).not.toHaveBeenCalled()
     expect(imports.complete).toHaveBeenCalledWith('alice', 'run-1')
+  })
+
+  test('a 429 on a download stops the pass, keeps the cursor and holds for Retry-After', async () => {
+    const { deps, imports, order, states } = setup({
+      download: async (_token, path) => {
+        if (path === 'id:b.fit') {
+          throw Object.assign(apiError(429, 'too_many_requests'), { retry_after_seconds: 120 })
+        }
+        return new Uint8Array([1])
+      },
+      list: async () => page([file('a.fit'), file('b.fit'), file('c.fit')], 'c1'),
+    })
+    const retryAfter = new Date(NOW.getTime() + 120_000)
+    expect(await syncDropboxFolder('alice', deps)).toEqual({
+      files_failed: 0,
+      files_found: 3,
+      files_imported: 1,
+      retry_after: retryAfter,
+      status: 'rate_limited',
+    })
+    expect(deps.setCursor).not.toHaveBeenCalled()
+    expect(imports.recordFailed).not.toHaveBeenCalled()
+    expect(order).toEqual(['start', 'import /Apps/WahooFitness/a.fit', 'complete'])
+    expect(states.at(-1)).toEqual({
+      data_type: 'files',
+      error_message: 'Rate limited by the Dropbox API',
+      provider: 'dropbox',
+      retry_after: retryAfter,
+      status: 'rate_limited',
+    })
+  })
+
+  test('a 429 without Retry-After holds for five minutes', async () => {
+    const { deps } = setup({
+      download: async () => {
+        throw apiError(429, 'too_many_requests')
+      },
+      list: async () => page([file('a.fit')], 'c1'),
+    })
+    expect((await syncDropboxFolder('alice', deps)).retry_after).toEqual(new Date(NOW.getTime() + 300_000))
+  })
+
+  test.each([
+    ['a 5xx', apiError(503, '')],
+    ['a network error', new TypeError('fetch failed')],
+  ])(
+    '%s on a download stops the pass without moving the cursor or failing the file',
+    async (_name, error) => {
+      const { deps, imports } = setup({
+        download: async () => {
+          throw error
+        },
+        list: async () => page([file('a.fit')], 'c1'),
+      })
+      expect((await syncDropboxFolder('alice', deps)).status).toBe('error')
+      expect(deps.setCursor).not.toHaveBeenCalled()
+      expect(imports.recordFailed).not.toHaveBeenCalled()
+    },
+  )
+
+  test('a folder changed during the pass ends it at that page', async () => {
+    const { deps } = setup({
+      list: async () => page([file('a.fit')], 'c1', true),
+      pages: [page([file('b.fit')], 'c2')],
+    })
+    vi.mocked(deps.setCursor).mockResolvedValue(false)
+    expect((await syncDropboxFolder('alice', deps)).status).toBe('success')
+    expect(deps.client.listFolderContinue).not.toHaveBeenCalled()
   })
 
   test('a run closed meanwhile stops the pass before the cursor moves', async () => {

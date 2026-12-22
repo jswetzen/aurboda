@@ -70,7 +70,8 @@ serves it to other clients.
 
 **A run** is one import:
 
-1. `POST /archive-imports` starts it. A run of the same source still open is abandoned.
+1. `POST /archive-imports` starts it. A run of the same source still open is abandoned, unless a
+   [Dropbox](./dropbox.md) or [Wahoo](./wahoo.md) sync opened it: their runs abandon only their own kind.
 2. The index files are sent first (`POST /archive-imports/{id}/files`). The server records every entry
    the index lists as an item with the outcome `indexed`.
 3. `POST /archive-imports/{id}/check` with the paths of the item files (up to 2000 per call) answers
@@ -774,12 +775,12 @@ apple-health-sleep-<hash of source and start>`, titled "Sleep", from the first s
   complete joins those of a source that touch across parts into the night, so a night cut between two parts
   is one sleep. A night with only awake time is skipped (`Only awake time, no sleep`).
 - **Time in bed** (at complete): `InBed` samples (the iPhone's Bedtime, the only sleep record of exports from
-  before the Watch tracked sleep) are grouped per source the same way, listed as `in-bed:<start>:<source>`.
-  A night of time in bed that overlaps a night with sleep stages from any source of the export is skipped
-  (`Sleep stages of this night imported from <source>`). Otherwise it becomes a `sleep` activity titled
-  "Sleep (time in bed)", `external_id: apple-health-sleep-<hash of source, start and in_bed>`, whose `data`
-  holds `minutes_in_bed`, `minutes_asleep` (the same minutes: the time in bed as asleep of no known stage,
-  stage 2), `in_bed_only: true`, `source_name` and its stages.
+before the Watch tracked sleep) are grouped per source the same way, listed as `in-bed:<start>:<source>`.
+In bed is not asleep, so they never count as sleep. A night of time in bed that overlaps a night of any
+source of the export that is stored as sleep is a duplicate (`Sleep stages of this night imported from
+  <source>`). Otherwise it becomes a `sleep` activity titled "Sleep (time in bed)", `external_id:
+apple-health-sleep-<hash of source, start and in_bed>`, from the first sample's start to the last one's end,
+  whose `data` holds only `source_name`: no stages and no `minutes_asleep`. Its time in bed is its length.
   Sleep from two sources overlaps: the iPhone's sleep schedule writes "Asleep" for the night and the Watch
   its staged sleep, and the two become two sleep activities unless they are recognised as the same night.
   Unticking one of them in the list of apps and devices (see [Choosing the sources](#choosing-the-sources))

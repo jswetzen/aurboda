@@ -672,12 +672,13 @@ describe.each([
 describe('Dropbox routes', () => {
   const NOW = new Date()
   const makeClient = (fetchAnswer: () => Response = () => new Response('{}', { status: 400 })) =>
-    dropboxClient(async () => ({ appKey: 'key', appSecret: 'secret' }), 'https://api.example.org', {
+    dropboxClient(async () => ({ clientId: 'key', clientSecret: 'secret' }), 'https://api.example.org', {
       auditWarn: vi.fn(async () => {}),
       clearSyncAuthFailures: vi.fn(async () => {}),
       ensureUserSchema: vi.fn(async () => {}),
       fetch: vi.fn(async () => fetchAnswer()) as never,
       now: () => NOW,
+      setAccountEmail: vi.fn(async () => {}),
       upsertOAuthToken: vi.fn(async () => {}),
     })
 

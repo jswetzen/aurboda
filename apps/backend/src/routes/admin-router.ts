@@ -52,6 +52,7 @@ import { readBillingSettings } from '../services/account-plan.ts'
 import { listFederationDeliveryFailures } from '../services/central-federation-delivery.ts'
 import { testEmail } from '../services/email-templates.ts'
 import { isSmtpConfigured, readSmtpSettings } from '../services/email.ts'
+import { OAUTH_APP_SETTING_KEYS } from '../services/oauth-app-settings.ts'
 import {
   normalizeOfficialFeedSetting,
   readOfficialFeedSetting,
@@ -243,11 +244,6 @@ export const createAdminRouter = (
         blog_username,
         contact_fediverse,
         contact_reddit,
-        dropbox_app_key,
-        dropbox_app_secret,
-        wahoo_client_id,
-        wahoo_client_secret,
-        wahoo_webhook_token,
         garmin_client_id,
         garmin_client_secret,
         garmin_personal_key_enabled,
@@ -275,8 +271,6 @@ export const createAdminRouter = (
         strava_client_secret,
         tag_actor_host,
         trial_days,
-        withings_client_id,
-        withings_client_secret,
       } = req.body
       const legacyFeed =
         blog_username === undefined
@@ -340,32 +334,15 @@ export const createAdminRouter = (
       if (garmin_client_secret !== undefined) {
         await centralDb.setServerSetting('garmin_client_secret', garmin_client_secret ?? '')
       }
-      if (dropbox_app_key !== undefined) {
-        await centralDb.setServerSetting('dropbox_app_key', dropbox_app_key ?? '')
-      }
-      if (dropbox_app_secret !== undefined) {
-        await centralDb.setServerSetting('dropbox_app_secret', dropbox_app_secret ?? '')
-      }
-      if (wahoo_client_id !== undefined) {
-        await centralDb.setServerSetting('wahoo_client_id', wahoo_client_id ?? '')
-      }
-      if (wahoo_client_secret !== undefined) {
-        await centralDb.setServerSetting('wahoo_client_secret', wahoo_client_secret ?? '')
-      }
-      if (wahoo_webhook_token !== undefined) {
-        await centralDb.setServerSetting('wahoo_webhook_token', wahoo_webhook_token ?? '')
+      for (const key of [...OAUTH_APP_SETTING_KEYS, 'wahoo_webhook_token'] as const) {
+        const value = req.body[key]
+        if (value !== undefined) await centralDb.setServerSetting(key, value ?? '')
       }
       if (gravl_client_id !== undefined) {
         await centralDb.setServerSetting('gravl_client_id', gravl_client_id ?? '')
       }
       if (gravl_client_secret !== undefined) {
         await centralDb.setServerSetting('gravl_client_secret', gravl_client_secret ?? '')
-      }
-      if (withings_client_id !== undefined) {
-        await centralDb.setServerSetting('withings_client_id', withings_client_id ?? '')
-      }
-      if (withings_client_secret !== undefined) {
-        await centralDb.setServerSetting('withings_client_secret', withings_client_secret ?? '')
       }
       if (tag_actor_host !== undefined) {
         await centralDb.setServerSetting('tag_actor_host', tag_actor_host)

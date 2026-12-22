@@ -103,6 +103,7 @@ import {
   upsertActivityTrack,
   upsertSyncState,
   getDropboxFolder,
+  setDropboxAccountEmail,
   setDropboxCursor,
   setDropboxFolderPath,
   getSyncState as getProviderSyncState,
@@ -153,7 +154,7 @@ import { createListenBrainzRouter } from './integrations/scrobble-receiver/liste
 import { stravaClient } from './integrations/strava/client.ts'
 import { stravaWebhookBodyParser } from './integrations/strava/webhook-router.ts'
 import { WAHOO_PROVIDER, wahooClient } from './integrations/wahoo/client.ts'
-import { syncWahooWorkouts, WAHOO_DATA_TYPE } from './integrations/wahoo/sync.ts'
+import { createWahooAppHold, syncWahooWorkouts, WAHOO_DATA_TYPE } from './integrations/wahoo/sync.ts'
 import { withingsClient } from './integrations/withings/client.ts'
 import { createMcpRouter } from './mcp.ts'
 import { createActorAcceptNormalizer, createActorHtmlRouter } from './routes/actor-html-router.ts'
@@ -321,6 +322,7 @@ import {
   notifyAdminsOfUnfinishedSignup,
   setNotificationPushEnqueuer,
 } from './services/notifications.ts'
+import { appCredentialsFromSettings } from './services/oauth-app-settings.ts'
 import {
   ensureDefaultOfficialFeed,
   officialRemoteHandles,
@@ -609,25 +611,9 @@ const main = async () => {
   }
   const gravl = gravlClient(getGravlCredentials, apiBaseUrl)
 
-  const getDropboxCredentials = async () => {
-    const appKey = await centralDb.getServerSetting('dropbox_app_key')
-    const appSecret = await centralDb.getServerSetting('dropbox_app_secret')
-    return appKey && appSecret ? { appKey, appSecret } : null
-  }
-  const dropbox = dropboxClient(getDropboxCredentials, apiBaseUrl)
-
-  const getWithingsCredentials = async () => {
-    const clientId = await centralDb.getServerSetting('withings_client_id')
-    const clientSecret = await centralDb.getServerSetting('withings_client_secret')
-    return clientId && clientSecret ? { clientId, clientSecret } : null
-  }
-  const withings = withingsClient(getWithingsCredentials, apiBaseUrl)
-  const getWahooCredentials = async () => {
-    const clientId = await centralDb.getServerSetting('wahoo_client_id')
-    const clientSecret = await centralDb.getServerSetting('wahoo_client_secret')
-    return clientId && clientSecret ? { clientId, clientSecret } : null
-  }
-  const wahoo = wahooClient(getWahooCredentials, apiBaseUrl, {
+  const dropbox = dropboxClient(appCredentialsFromSettings(centralDb, 'dropbox'), apiBaseUrl)
+  const withings = withingsClient(appCredentialsFromSettings(centralDb, 'withings'), apiBaseUrl)
+  const wahoo = wahooClient(appCredentialsFromSettings(centralDb, 'wahoo'), apiBaseUrl, {
     onUserAuthenticated: (wahooUserId, username) => centralDb.upsertWahooUserMapping(wahooUserId, username),
   })
 
@@ -718,6 +704,7 @@ const main = async () => {
     getFolder: (user) => getDropboxFolder(user),
     getVisibleSyncStates: (user, provider) => getVisibleSyncStates(user, provider),
     resetSyncState: (user) => resetProviderSyncState(user, 'dropbox'),
+    setAccountEmail: (user, email) => setDropboxAccountEmail(user, email),
     runPass: (user) =>
       syncDropboxFolder(user, {
         auditInfo,
@@ -732,7 +719,9 @@ const main = async () => {
     setFolderPath: (user, folderPath) => setDropboxFolderPath(user, folderPath),
   })
 
+  const wahooAppHold = createWahooAppHold()
   const wahooImportDeps = {
+    auditWarn,
     client: wahoo,
     getWorkouts: (u: string, ids: number[]) => getWahooWorkouts(u, ids),
     imports: serverSideImports,
@@ -748,8 +737,8 @@ const main = async () => {
     runPass: (user) =>
       syncWahooWorkouts(user, {
         ...wahooImportDeps,
+        appHold: wahooAppHold,
         auditInfo,
-        auditWarn,
         getHistory: (u) => getWahooHistory(u),
         getMappedWahooUserId: (u) => centralDb.getWahooUserIdByUsername(u),
         getSyncState: (u) => getProviderSyncState(u, WAHOO_PROVIDER, WAHOO_DATA_TYPE),

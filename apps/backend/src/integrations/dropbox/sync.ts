@@ -3,19 +3,30 @@
  * the first pass), download each activity file and send it through an archive import of the source
  * `activity_files`, one run per pass, so it lands exactly as a manual upload and shows in the import
  * history. The cursor is stored only once every file of its page is handled, so a pass cut short
- * lists those files again; the importer recognises a file it has seen by its content.
+ * lists those files again; the importer recognises a file it has seen by its content. A download that
+ * fails for a while (429, 5xx, network) ends the pass there, so its page is listed again next time.
  */
 import { archiveImportSourceInfo, classifyArchivePath } from '@aurboda/api-spec'
+import { addMinutes, addSeconds } from 'date-fns'
 
 import type { DropboxFolder, SyncState } from '../../db/index.ts'
 import type { ServerSideActivityFileImports } from '../../services/archive-imports/server-side.ts'
 import type { auditInfo, auditWarn } from '../../services/audit-log.ts'
-import type { DropboxClient, DropboxEntry, DropboxFileEntry, DropboxListPage } from './client.ts'
+import type {
+  DropboxApiError,
+  DropboxClient,
+  DropboxEntry,
+  DropboxFileEntry,
+  DropboxListPage,
+} from './client.ts'
 
 import { MAX_ACTIVITY_FILE_BYTES } from '../../services/activity-files/parse.ts'
+import { rateLimitedState } from '../../services/sync-hold.ts'
 import { DROPBOX_PROVIDER, isDropboxApiError } from './client.ts'
 
 export const DROPBOX_DATA_TYPE = 'files'
+/** Dropbox names how long to wait on a 429; this is for one that does not. */
+const RATE_LIMIT_FALLBACK_MINUTES = 5
 
 export interface DropboxSyncDeps {
   client: Pick<
@@ -32,11 +43,12 @@ export interface DropboxSyncDeps {
 }
 
 export interface DropboxSyncResult {
-  status: 'success' | 'error' | 'not_connected'
+  status: 'success' | 'error' | 'rate_limited' | 'not_connected'
   files_found: number
   files_imported: number
   files_failed: number
   error?: string
+  retry_after?: Date
 }
 
 const activityFiles = archiveImportSourceInfo('activity_files')
@@ -64,6 +76,13 @@ const isCursorReset = (error: unknown): boolean =>
   isDropboxApiError(error) && error.status === 409 && error.summary.startsWith('reset')
 
 const isAuthFailure = (error: unknown): boolean => isDropboxApiError(error) && error.status === 401
+
+const isRateLimit = (error: unknown): error is DropboxApiError =>
+  isDropboxApiError(error) && error.status === 429
+
+/** A download error that says nothing about the file: trying it again later may well work. */
+const isTransient = (error: unknown): boolean =>
+  !isDropboxApiError(error) || error.status === 429 || error.status >= 500
 
 const syncState = (status: SyncState['status'], extra: Partial<SyncState> = {}): SyncState => ({
   data_type: DROPBOX_DATA_TYPE,
@@ -99,7 +118,7 @@ export const syncDropboxFolder = async (user: string, deps: DropboxSyncDeps): Pr
       try {
         bytes = await deps.client.download(token, file.id)
       } catch (error) {
-        if (isAuthFailure(error)) throw error
+        if (isAuthFailure(error) || isTransient(error)) throw error
         counts.files_failed++
         await deps.imports.recordFailed(user, run, `dropbox:${file.id}`, `${path}: ${errorText(error)}`)
         return
@@ -126,10 +145,13 @@ export const syncDropboxFolder = async (user: string, deps: DropboxSyncDeps): Pr
       )
       counts.files_found += files.length
       for (const file of files) {
-        runId ??= await deps.imports.start(user)
+        runId ??= await deps.imports.start(user, 'dropbox')
         await importOne(runId, file)
       }
-      await deps.setCursor(user, folder.folder_path, page.cursor)
+      if (!(await deps.setCursor(user, folder.folder_path, page.cursor))) {
+        deps.auditInfo(user, 'sync', 'Dropbox folder changed during a sync; the next sync lists the new one')
+        break
+      }
       if (!page.has_more) break
       await deps.upsertSyncState(user, syncState('syncing'))
     }
@@ -142,6 +164,21 @@ export const syncDropboxFolder = async (user: string, deps: DropboxSyncDeps): Pr
     return { ...counts, status: 'success' }
   } catch (error) {
     if (runId) await deps.imports.complete(user, runId).catch(() => undefined)
+    if (isRateLimit(error)) {
+      const now = deps.now()
+      const retryAfter = error.retry_after_seconds
+        ? addSeconds(now, error.retry_after_seconds)
+        : addMinutes(now, RATE_LIMIT_FALLBACK_MINUTES)
+      await deps.upsertSyncState(user, {
+        ...syncState('rate_limited'),
+        ...rateLimitedState(retryAfter, 'Rate limited by the Dropbox API'),
+      })
+      deps.auditInfo(user, 'sync', 'Dropbox rate limit reached; the next sync goes on from here', {
+        ...counts,
+        retry_after: retryAfter.toISOString(),
+      })
+      return { ...counts, retry_after: retryAfter, status: 'rate_limited' }
+    }
     const message = isPathNotFound(error)
       ? `Folder ${folder.folder_path} not found in Dropbox`
       : errorText(error)

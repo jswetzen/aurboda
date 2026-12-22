@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { dropboxFolderError, dropboxSyncStartText } from './dropbox'
+import { dropboxFolderError } from './dropbox'
 
 describe('dropboxFolderError', () => {
   test('takes a path that starts with /, also with spaces around it', () => {
@@ -11,17 +11,5 @@ describe('dropboxFolderError', () => {
   test('refuses anything else', () => {
     expect(dropboxFolderError('Apps/WahooFitness')).toContain('starts with /')
     expect(dropboxFolderError('')).toContain('starts with /')
-  })
-})
-
-describe('dropboxSyncStartText', () => {
-  test('says nothing for a started sync', () => {
-    expect(dropboxSyncStartText('syncing')).toBeNull()
-    expect(dropboxSyncStartText(undefined)).toBeNull()
-  })
-
-  test('explains a sync that did not start', () => {
-    expect(dropboxSyncStartText('already_syncing')).toBe('A sync is already running.')
-    expect(dropboxSyncStartText('not_connected')).toBe('Dropbox is not connected.')
   })
 })

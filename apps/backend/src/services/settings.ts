@@ -54,6 +54,7 @@ import {
 import { getCentralDb } from './central-db.ts'
 import { dashboardConfigError } from './dashboard-config.ts'
 import { type ItemIconIndex, rekeyItemIcons } from './item-icons.ts'
+import { isOAuthAppConfigured } from './oauth-app-settings.ts'
 
 export type { HrZoneSecs, HrZoneSource, HrZoneThresholds }
 
@@ -302,7 +303,6 @@ export const getMenuSettings = async (user: string): Promise<MenuSettingsRespons
 }
 
 const hasAccessToken = (token: { access_token: string } | null): boolean => !!token?.access_token
-const bothSet = (a: string | null, b: string | null): boolean => !!a && !!b
 
 export const getSettingsResponse = async (user: string): Promise<SettingsResponse> => {
   const centralDb = getCentralDb()
@@ -328,14 +328,11 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     garminBackfillStates,
     isAdmin,
     dropboxToken,
-    dropboxAppKey,
-    dropboxAppSecret,
+    dropboxConfigured,
     withingsToken,
-    withingsClientId,
-    withingsClientSecret,
+    withingsConfigured,
     wahooToken,
-    wahooClientId,
-    wahooClientSecret,
+    wahooConfigured,
   ] = await Promise.all([
     getSettings(user),
     getOAuthToken(user, 'oura'),
@@ -358,14 +355,11 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     getAllSyncStates(user, GARMIN_BACKFILL_PROVIDER),
     centralDb.isAdmin(user),
     getOAuthToken(user, 'dropbox'),
-    centralDb.getServerSetting('dropbox_app_key'),
-    centralDb.getServerSetting('dropbox_app_secret'),
+    isOAuthAppConfigured(centralDb, 'dropbox'),
     getOAuthToken(user, 'withings'),
-    centralDb.getServerSetting('withings_client_id'),
-    centralDb.getServerSetting('withings_client_secret'),
+    isOAuthAppConfigured(centralDb, 'withings'),
     getOAuthToken(user, 'wahoo'),
-    centralDb.getServerSetting('wahoo_client_id'),
-    centralDb.getServerSetting('wahoo_client_secret'),
+    isOAuthAppConfigured(centralDb, 'wahoo'),
   ])
   const { zones, source } = hrZonesFromSettings(settings)
   // Mirrors the client's credential order: an OAuth grant wins over a pasted token.
@@ -387,7 +381,7 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
 
   return {
     ...withDefaults(settings),
-    dropbox_configured: bothSet(dropboxAppKey, dropboxAppSecret),
+    dropbox_configured: dropboxConfigured,
     dropbox_connected: hasAccessToken(dropboxToken),
     garmin_connected: garmin.session || garmin.personal_key.connected || garminOAuth.connected,
     garmin_data_sources: garminDataSources(delivers, garmin, now),
@@ -412,9 +406,9 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     strava_configured: !!stravaClientId && !!stravaClientSecret,
     strava_connected: hasAccessToken(stravaToken),
     success: true,
-    withings_configured: bothSet(withingsClientId, withingsClientSecret),
+    withings_configured: withingsConfigured,
     withings_connected: hasAccessToken(withingsToken),
-    wahoo_configured: bothSet(wahooClientId, wahooClientSecret),
+    wahoo_configured: wahooConfigured,
     wahoo_connected: hasAccessToken(wahooToken),
   }
 }

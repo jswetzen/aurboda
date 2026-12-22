@@ -498,6 +498,7 @@ describe('createSyncProvider › syncGravlIfNeeded', () => {
 
 describe('createSyncProvider › syncWithingsIfNeeded', () => {
   const lastSync = new Date('2026-06-01T00:00:00Z')
+  const weighIn = new Date('2026-05-31T07:00:00Z')
 
   const withings = (connected: boolean) =>
     ({
@@ -513,6 +514,7 @@ describe('createSyncProvider › syncWithingsIfNeeded', () => {
       groups_processed: 2,
       points_written: 3,
       status: 'success',
+      written: { from: weighIn, to: weighIn },
     })
   })
 
@@ -520,14 +522,14 @@ describe('createSyncProvider › syncWithingsIfNeeded', () => {
     vi.useRealTimers()
   })
 
-  test('checks push and syncs a stale connected user, firing downstream work over the window', async () => {
+  test('checks push and syncs a stale connected user, firing downstream work over what it wrote', async () => {
     const onActivitySynced = vi.fn()
     const client = withings(true)
     await createSyncProvider({ onActivitySynced, withings: client }).syncWithingsIfNeeded('alice')
 
     expect(client.ensurePush).toHaveBeenCalledWith('alice')
-    expect(syncWithingsMeasurements).toHaveBeenCalledWith('alice', client)
-    expect(onActivitySynced).toHaveBeenCalledWith('alice', '*', lastSync, expect.any(Date))
+    expect(syncWithingsMeasurements).toHaveBeenCalledWith('alice', client, {})
+    expect(onActivitySynced).toHaveBeenCalledWith('alice', '*', weighIn, weighIn)
     expect(syncWithingsHistoryStep).not.toHaveBeenCalled()
   })
 
@@ -835,6 +837,17 @@ describe('createSyncProvider › syncDropboxIfNeeded', () => {
     await provider.syncDropboxIfNeeded('alice')
     expect(client.syncNow).toHaveBeenCalledTimes(2)
     expect(dbIndex.getSyncState).toHaveBeenCalledWith('alice', 'dropbox', 'files')
+  })
+
+  test('waits out a Dropbox rate-limit hold', async () => {
+    vi.mocked(getSettings).mockResolvedValue({} as never)
+    vi.mocked(dbIndex.getSyncState).mockResolvedValue({
+      retry_after: new Date('2026-06-01T06:05:00Z'),
+      status: 'rate_limited',
+    } as never)
+    const client = dropbox()
+    await createSyncProvider({ dropbox: client, recheckMs: 0 }).syncDropboxIfNeeded('alice')
+    expect(client.syncNow).not.toHaveBeenCalled()
   })
 
   test('honours the user’s own Dropbox interval', async () => {
