@@ -119,7 +119,7 @@ class GoalsWidgetModelTest {
     private fun weight(
         current: Double = 82.3,
         progress: Double? = 0.4,
-        reached: Boolean = false,
+        status: String = "projected",
         earliest: String? = null,
         latest: String? = null,
     ) = WidgetGoalProgress(
@@ -129,7 +129,7 @@ class GoalsWidgetModelTest {
         unit = "kg",
         targetValue = 78.0,
         targetProgress = progress,
-        targetReached = reached,
+        targetStatus = status,
         projectedEarliest = earliest,
         projectedLatest = latest,
     )
@@ -137,7 +137,7 @@ class GoalsWidgetModelTest {
     @Test
     fun `a target goal's bar is the share of the way done`() {
         assertEquals(40.0, goalBarPercent(weight()), 1e-9)
-        assertEquals(100.0, goalBarPercent(weight(progress = 1.0, reached = true)), 1e-9)
+        assertEquals(100.0, goalBarPercent(weight(progress = 1.0, status = "reached")), 1e-9)
         assertEquals(0.0, goalBarPercent(weight(progress = null)), 1e-9)
     }
 
@@ -150,7 +150,7 @@ class GoalsWidgetModelTest {
     @Test
     fun `the tone tells a target goal on its way from one that arrived`() {
         assertEquals(GoalTone.ON_THE_WAY, goalTone(weight()))
-        assertEquals(GoalTone.MET, goalTone(weight(reached = true)))
+        assertEquals(GoalTone.MET, goalTone(weight(status = "reached")))
     }
 
     @Test
@@ -168,7 +168,7 @@ class GoalsWidgetModelTest {
         assertEquals("3 Mar – 20 Apr", targetHint(weight(earliest = "2027-03-03", latest = "2027-04-20")))
         assertEquals("3 Mar", targetHint(weight(earliest = "2027-03-03", latest = "2027-03-03")))
         assertEquals("from 3 Mar", targetHint(weight(earliest = "2027-03-03")))
-        assertEquals("target reached", targetHint(weight(reached = true)))
+        assertEquals("target reached", targetHint(weight(status = "reached")))
         assertEquals("", targetHint(weight()))
         assertEquals("", targetHint(weight(earliest = "soon")))
         assertEquals(
@@ -183,5 +183,10 @@ class GoalsWidgetModelTest {
         assertEquals("104${point}3 kg", goalValueText(weight(current = 104.34)))
         assertEquals("82${point}0 kg", goalValueText(weight(current = 82.0)))
         assertEquals("1 h 15 min", goalValueText(zone()))
+    }
+
+    @Test
+    fun `a target goal without data shows no value`() {
+        assertEquals("–", goalValueText(weight(current = 0.0, progress = null, status = "no_data")))
     }
 }

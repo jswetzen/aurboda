@@ -179,8 +179,10 @@ const isReached = (value: number, start: number, current: number): boolean => {
   return max === undefined ? current >= min! : current <= max
 }
 
-const shareDone = (value: number, start: number, current: number, reached: boolean): number =>
-  reached ? 1 : Math.min(Math.max((start - current) / (start - value), 0), 1)
+const shareDone = (value: number, start: number, current: number, reached: boolean): number => {
+  if (reached) return 1
+  return start === value ? 0 : Math.min(Math.max((start - current) / (start - value), 0), 1)
+}
 
 export interface GoalTargetInput {
   /** The latest height in metres. */

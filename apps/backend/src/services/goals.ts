@@ -308,7 +308,7 @@ const widgetTargetFields = (target: TrendGoalProgress['target']) =>
             }
           : {}),
         ...(target.progress !== undefined ? { target_progress: target.progress } : {}),
-        target_reached: target.status === 'reached',
+        target_status: target.status,
         target_value: target.value,
       }
     : {}

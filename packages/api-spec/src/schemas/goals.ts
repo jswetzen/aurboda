@@ -98,9 +98,13 @@ export const metricGoalSchema = z
 
 export type MetricGoal = z.infer<typeof metricGoalSchema>
 
+const goalDateSchema = dateOnlySchema.refine((date) => date >= '1900-01-01', {
+  message: 'The date must be 1900 or later',
+})
+
 export const trendGoalTargetSchema = z
   .object({
-    date: dateOnlySchema.optional().meta({
+    date: goalDateSchema.optional().meta({
       description:
         'The day to arrive (YYYY-MM-DD), after the start date; not together with rate_pct_per_week',
     }),
@@ -108,7 +112,7 @@ export const trendGoalTargetSchema = z
       description:
         'Planned pace as percent of the start value per week, always positive (the direction comes from start and target); not together with date',
     }),
-    start_date: dateOnlySchema.optional().meta({
+    start_date: goalDateSchema.optional().meta({
       description: "The day the goal starts (YYYY-MM-DD); the server fills in the user's today when left out",
     }),
     start_value: z.number().positive().optional().meta({
@@ -500,10 +504,9 @@ export const widgetGoalProgressSchema = z
     target_progress: z.number().min(0).max(1).optional().meta({
       description: 'Target goals only: share of the way from start to target, 0 to 1',
     }),
-    target_reached: z
-      .boolean()
-      .optional()
-      .meta({ description: 'Target goals only: whether the trend is at or past the target' }),
+    target_status: trendGoalTargetStatusSchema.optional().meta({
+      description: 'Target goals only: whether the trend has arrived, is projected to, or has no data',
+    }),
     target_value: z.number().optional().meta({ description: 'Target goals only: the value to reach' }),
     title: z.string().meta({ description: 'Display title for the goal' }),
     unit: z.string().meta({ description: 'Display unit (e.g., "min", "count", "per month")' }),

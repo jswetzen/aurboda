@@ -125,6 +125,7 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
 
   const mutation = useMutation({
     mutationFn: updateUserSettings,
+    scope: { id: 'goals' },
     onError: () => {
       setSaveStatus({ status: 'idle' })
     },

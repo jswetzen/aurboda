@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 
 import { cleanTestDb, getTestUser, startTestDb, stopTestDb } from '../test/db-test-helper.ts'
 import { query } from './connection.ts'
-import { getGoals, insertGoal } from './goals.ts'
+import { getGoals, insertGoal, replaceGoals } from './goals.ts'
 
 const CONTAINER_TIMEOUT = 120_000
 
@@ -175,5 +175,22 @@ describe('goals', () => {
     await insertGoal(user, goal)
 
     expect(await getGoals(user)).toEqual([goal])
+  })
+
+  test('replacing keeps the given order, and keeps the old goals when one cannot be stored', async () => {
+    const user = getTestUser()
+    const steps = (n: number): Goal => ({
+      goal_type: 'metric',
+      id: `b0000001-0000-4000-8000-00000000000${n}`,
+      metric: 'steps',
+      min: n,
+      window: '7d',
+    })
+    const goals = [4, 2, 5, 1, 3].map(steps)
+    await replaceGoals(user, goals)
+    expect(await getGoals(user)).toEqual(goals)
+
+    await expect(replaceGoals(user, [steps(6), { ...steps(7), id: 'not-a-uuid' }])).rejects.toThrow()
+    expect(await getGoals(user)).toEqual(goals)
   })
 })

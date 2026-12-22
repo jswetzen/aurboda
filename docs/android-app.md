@@ -624,7 +624,7 @@ These `AppWidgetProvider`s live in `widget/`:
   goal's streak (`streak_days` / `streak_state` / `streak_needed_today` on the
   widget response, worded by the pure `goalHint` in `GoalsWidgetModel.kt`) in
   place of, or before, the "tomorrow" amount, on one line. A goal with a target
-  value (`target_value`, `target_progress`, `target_reached`,
+  value (`target_value`, `target_progress`, `target_status`,
   `projected_earliest`, `projected_latest`) fills its bar by the share of the way
   done and shows its projected arrival there instead.
 - **Challenge** (`ChallengeWidgetProvider`, min 2×2, resizable): the race chart

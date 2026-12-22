@@ -26,7 +26,7 @@ interface TargetGoalFieldsProps {
 const inputValue = (e: Event): string => (e.target as HTMLInputElement).value
 
 export function TargetGoalFields({ goal, onEdit, onCommit, onBlur }: TargetGoalFieldsProps) {
-  const [chosenPace, setChosenPace] = useState<PaceMode>('none')
+  const [chosenPace, setChosenPace] = useState<PaceMode>(() => paceMode(goal.target, 'none'))
   const { target } = goal
   const pace = paceMode(target, chosenPace)
   const unit = metricUnits[goal.pattern as keyof typeof metricUnits] ?? ''

@@ -285,6 +285,12 @@ describe('trend goal target', () => {
     assert.ok(accepts(goal({ rate_pct_per_week: 5, value: 78 })))
   })
 
+  it('refuses a year PostgreSQL has no date for', () => {
+    const at = (start_date: string) => trendGoalSchema.safeParse(goal({ start_date, value: 78 })).success
+    assert.equal(at('0000-01-01'), false)
+    assert.equal(at('2026-12-01'), true)
+  })
+
   it('needs a target or a min or max, never both', () => {
     assert.equal(accepts(goal(undefined)), false)
     assert.ok(accepts(goal(undefined, { max: 80 })))

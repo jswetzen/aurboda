@@ -723,7 +723,7 @@ describe('toWidgetProgress for a target goal', () => {
       projected_earliest: '2027-03-03',
       projected_latest: '2027-04-20',
       target_progress: 0.4,
-      target_reached: false,
+      target_status: 'projected',
       target_value: 78,
       title: 'Weight',
       unit: 'kg',
@@ -735,7 +735,7 @@ describe('toWidgetProgress for a target goal', () => {
     expect(open.projected_earliest).toBe('2027-03-03')
     expect(open).not.toHaveProperty('projected_latest')
     const reached = progress({ progress: 1, status: 'reached' })
-    expect(reached.target_reached).toBe(true)
+    expect(reached.target_status).toBe('reached')
     expect(reached).not.toHaveProperty('projected_earliest')
   })
 

@@ -71,6 +71,15 @@ describe('goalTargetProgress', () => {
     expect(result.projection).toBeUndefined()
   })
 
+  test('a start equal to the target has gone none of the way until it is reached', () => {
+    const result = progress(
+      { ...losing, start_value: 78 },
+      series(30, () => 77.2),
+    )
+    expect(result.status).toBe('not_approaching')
+    expect(result.progress).toBe(0)
+  })
+
   test('reached wins over a short history', () => {
     expect(
       progress(

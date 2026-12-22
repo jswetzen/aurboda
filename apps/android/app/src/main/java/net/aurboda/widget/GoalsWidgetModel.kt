@@ -30,8 +30,11 @@ fun formatGoalValue(value: Double, unit: String): String =
 
 /** A goal's current value; a target goal's always has one decimal, since it moves in tenths. */
 fun goalValueText(goal: WidgetGoalProgress): String =
-    if (goal.targetValue != null) "%.1f %s".format(goal.current, goal.unit).trim()
-    else formatGoalValue(goal.current, goal.unit)
+    when {
+        goal.targetStatus == "no_data" -> "–"
+        goal.targetValue != null -> "%.1f %s".format(goal.current, goal.unit).trim()
+        else -> formatGoalValue(goal.current, goal.unit)
+    }
 
 /** How far the bar is filled, in percent: past 100 the rest is the overflow bar, which a target goal never has. */
 fun goalBarPercent(goal: WidgetGoalProgress): Double {
@@ -45,7 +48,7 @@ fun goalTone(goal: WidgetGoalProgress): GoalTone {
     val min = goal.min
     val max = goal.max
     return when {
-        goal.targetValue != null -> if (goal.targetReached == true) GoalTone.MET else GoalTone.ON_THE_WAY
+        goal.targetValue != null -> if (goal.targetStatus == "reached") GoalTone.MET else GoalTone.ON_THE_WAY
         max != null && goal.current > max -> GoalTone.OVER_MAX
         min != null && goal.current < min -> GoalTone.BELOW_MIN
         else -> GoalTone.MET
@@ -63,7 +66,7 @@ private fun dayText(key: String?): String? =
 
 /** When a target goal is projected to arrive, or that it has. */
 fun targetHint(goal: WidgetGoalProgress): String {
-    if (goal.targetReached == true) return "target reached"
+    if (goal.targetStatus == "reached") return "target reached"
     val earliest = dayText(goal.projectedEarliest) ?: return ""
     val latest = dayText(goal.projectedLatest) ?: return "from $earliest"
     return if (goal.projectedEarliest == goal.projectedLatest) earliest else "$earliest – $latest"
