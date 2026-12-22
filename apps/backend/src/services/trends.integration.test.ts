@@ -145,6 +145,108 @@ describe('getTrend metric integration', () => {
     })
   })
 
+  describe('daily values and the outlier threshold', () => {
+    const user = () => getTestUser()
+    const weigh = (values: Record<string, number>) =>
+      insertTimeSeries(
+        user(),
+        Object.entries(values).map(([day, value]) => ({
+          metric: 'weight' as const,
+          source: 'aurboda' as const,
+          time: new Date(`2026-03-${day}T07:00:00Z`),
+          value,
+        })),
+      )
+    const weightTrend = (extra: Partial<Parameters<typeof getTrend>[1]> = {}) =>
+      getTrend(user(), {
+        aggregation: 'mean',
+        display_period: 'daily',
+        end: new Date('2026-03-15T12:00:00Z'),
+        include_daily: true,
+        lookback_days: 14,
+        pattern: 'weight',
+        source_type: 'metric',
+        tz: 'UTC',
+        ...extra,
+      })
+    const steady = { '07': 80, '09': 80.4, '11': 79.8, '13': 80 }
+
+    test('daily values are the measured days only, each its own average', async () => {
+      await weigh(steady)
+      await insertTimeSeries(user(), [
+        { metric: 'weight', source: 'aurboda', time: new Date('2026-03-13T20:00:00Z'), value: 82 },
+      ])
+      const result = await weightTrend()
+      expect(result.daily_values).toEqual([
+        { date: '2026-03-07', value: 80 },
+        { date: '2026-03-09', value: 80.4 },
+        { date: '2026-03-11', value: 79.8 },
+        { date: '2026-03-13', value: 81 },
+      ])
+      expect(result.half_life_days).toBe(7)
+      expect(result.outlier_threshold).toBeUndefined()
+      expect(result.history.at(-1)?.date).toBe('2026-03-15')
+    })
+
+    test('daily values are left out unless asked for, and of sums', async () => {
+      await weigh(steady)
+      expect((await weightTrend({ include_daily: false })).daily_values).toBeUndefined()
+      expect((await weightTrend({ aggregation: 'sum' })).daily_values).toBeUndefined()
+    })
+
+    test('a day beyond the threshold is marked and leaves the trend as if it was not measured', async () => {
+      await weigh(steady)
+      const without = await weightTrend()
+      await weigh({ '14': 65 })
+      const gated = await weightTrend({ outlier_threshold: 2 })
+      expect(gated.daily_values?.at(-1)).toEqual({ date: '2026-03-14', outlier: true, value: 65 })
+      expect(gated.outlier_threshold).toBe(2)
+      expect(gated.current_value).toBeCloseTo(without.current_value)
+      expect((await weightTrend()).current_value).toBeLessThan(without.current_value - 1)
+    })
+
+    test('a day exactly at the threshold is kept', async () => {
+      await weigh({ '10': 80, '11': 80, '12': 80, '13': 82 })
+      const result = await weightTrend({ outlier_threshold: 2 })
+      expect(result.daily_values?.some((d) => d.outlier)).toBe(false)
+    })
+
+    test('a day with too few measured days before it is kept', async () => {
+      await weigh({ '03': 80, '12': 80, '13': 80, '14': 90 })
+      const result = await weightTrend({ outlier_threshold: 2 })
+      expect(result.daily_values?.some((d) => d.outlier)).toBe(false)
+    })
+
+    test('a lasting change is followed once it makes up most of the week before', async () => {
+      await weigh({
+        '05': 80,
+        '06': 80,
+        '07': 80,
+        '08': 80,
+        '09': 75,
+        '10': 75,
+        '11': 75,
+        '12': 75,
+        '13': 75,
+      })
+      const result = await weightTrend({ outlier_threshold: 2 })
+      expect(result.daily_values?.filter((d) => d.outlier).map((d) => d.date)).toEqual([
+        '2026-03-09',
+        '2026-03-10',
+        '2026-03-11',
+        '2026-03-12',
+      ])
+      expect(result.current_value).toBeLessThan(80)
+    })
+
+    test('the threshold is ignored where missing days count as zero', async () => {
+      await weigh({ ...steady, '14': 65 })
+      const result = await weightTrend({ missing_days: 'zero', outlier_threshold: 2 })
+      expect(result.outlier_threshold).toBeUndefined()
+      expect(result.daily_values?.some((d) => d.outlier)).toBe(false)
+    })
+  })
+
   describe('calendar days in a timezone', () => {
     const utcDayKey = (d: Date) => d.toISOString().slice(0, 10)
     const at = (daysBack: number, hour: number, minute: number) => {

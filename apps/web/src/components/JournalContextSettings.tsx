@@ -12,6 +12,7 @@ import {
   updateUserSettings,
 } from '../state/api'
 import { browserTimezone } from '../utils/browserTimezone'
+import { halfLifeDefault } from '../utils/half-life'
 import { ActivityTypePicker } from './ActivityTypePicker'
 import {
   addItem,
@@ -146,7 +147,7 @@ const TrendFields = ({
       <input
         type="number"
         min={1}
-        value={item.half_life_days ?? 15}
+        value={item.half_life_days ?? halfLifeDefault(item)}
         onChange={(e) => {
           const days = parseInt(inputValue(e), 10)
           onChange({ ...item, half_life_days: days > 0 ? days : undefined })

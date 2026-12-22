@@ -196,7 +196,7 @@ export const paths: ZodOpenApiPathsObject = {
   '/trends': {
     get: {
       description:
-        "Time-weighted trend of a tag, metric, activity type, productivity category or the journal, as an exponential moving average whose weight halves every `half_life_days`. A source other than the journal needs `pattern` or `activity_type_id` (`tag_definition_id` is its deprecated alias). `lookback_days` 0 starts the trend on the first day the source has data. With a `measure` (activity types only), the trend is the decaying best of that measure per session. `breakdown_fields` gives one trend per value of each field. `missing_days` (metrics only) counts days without samples as zero or skips them. `tz` defaults to the user's setting.",
+        "Time-weighted trend of a tag, metric, activity type, productivity category or the journal, as an exponential moving average whose weight halves every `half_life_days`. A source other than the journal needs `pattern` or `activity_type_id` (`tag_definition_id` is its deprecated alias). `lookback_days` 0 starts the trend on the first day the source has data. With a `measure` (activity types only), the trend is the decaying best of that measure per session. `breakdown_fields` gives one trend per value of each field. `missing_days` (metrics only) counts days without samples as zero or skips them. `include_daily` adds each measured day's unsmoothed average and `outlier_threshold` leaves days far from the week before out (metric averages only). `tz` defaults to the user's setting.",
       requestParams: { query: trendQuerySchema },
       responses: {
         200: {

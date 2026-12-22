@@ -104,3 +104,28 @@ describe('GET /trends activity_type_id', () => {
     expect(getTrend).not.toHaveBeenCalled()
   })
 })
+
+describe('GET /trends daily values and outlier threshold', () => {
+  beforeEach(() => {
+    vi.mocked(getTrend).mockReset()
+    vi.mocked(getTrend).mockResolvedValue(trendResult)
+  })
+
+  const weight = '/trends?source_type=metric&pattern=weight'
+
+  test('passes them on parsed, and no half-life when none is given', async () => {
+    const res = await supertest(app).get(`${weight}&include_daily=true&outlier_threshold=2.5`)
+    expect(res.status).toBe(200)
+    expect(vi.mocked(getTrend).mock.calls[0]?.[1]).toMatchObject({
+      half_life_days: undefined,
+      include_daily: true,
+      outlier_threshold: 2.5,
+    })
+  })
+
+  test.each(['0', '-1', 'x', ''])('refuses outlier_threshold=%s', async (value) => {
+    const res = await supertest(app).get(`${weight}&outlier_threshold=${value}`)
+    expect(res.status).toBe(400)
+    expect(getTrend).not.toHaveBeenCalled()
+  })
+})

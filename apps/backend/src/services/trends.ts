@@ -8,12 +8,14 @@ import {
   type ActivityMeasure,
   activityMeasureUnits,
   type CustomMetricDefinition,
+  defaultTrendHalfLifeDays,
   displayPeriodMultipliers,
   getMetricAggregation,
   getMetricUnit,
   isTimeWeightedMetric,
   type JournalChartFilters,
   type MetricType,
+  type TrendDailyValue,
   type TrendDisplayPeriod,
   type TrendHistoryPoint,
   type TrendMissingDays,
@@ -60,7 +62,11 @@ export interface GetTrendInput extends JournalChartFilters {
   half_life_days?: number
   lookback_days?: number
   measure?: ActivityMeasure
+  /** Metric means: answer each measured day's unsmoothed mean too. */
+  include_daily?: boolean
   missing_days?: TrendMissingDays
+  /** Metric means that skip missing days: leave out days this far from the median of the week before. */
+  outlier_threshold?: number
   /** Required by every source but the journal; an empty pattern matches nothing. */
   pattern?: string
   source_type: TrendSourceType
@@ -129,6 +135,31 @@ const flaggedTrendSql = (params: unknown[], flagged: FlaggedWindow[], tz: string
   return { days, samples }
 }
 
+/** Fewer measured days than this in the week before a day is too little to call the day an outlier. */
+const OUTLIER_MIN_DAYS = 3
+
+/**
+ * The `daily_values` CTE over `raw_days`: `daily_value` enters the EMA, `measured_value` is what was measured. They
+ * differ on the days an outlier threshold leaves out. The median is of the measured days, left-out ones included, so
+ * a lasting change is held only until it makes up most of the week before.
+ */
+const outlierGateSql = (params: unknown[], threshold: number | undefined): string =>
+  threshold === undefined
+    ? 'SELECT day, daily_value, daily_value AS measured_value FROM raw_days'
+    : `SELECT
+        r.day,
+        CASE WHEN prior.days >= ${OUTLIER_MIN_DAYS} AND ABS(r.daily_value - prior.median) > $${params.push(threshold)}::float
+          THEN NULL ELSE r.daily_value END AS daily_value,
+        r.daily_value AS measured_value
+      FROM raw_days r
+      CROSS JOIN LATERAL (
+        SELECT
+          COUNT(p.daily_value) AS days,
+          percentile_cont(0.5) WITHIN GROUP (ORDER BY p.daily_value) AS median
+        FROM raw_days p
+        WHERE p.day < r.day AND p.day >= r.day - 7
+      ) prior`
+
 /**
  * With 'zero', a day without samples enters the EMA as 0 and keeps its weight in the denominator;
  * with 'skip', it is left out of both, so the EMA is the weighted mean over sampled days only.
@@ -145,7 +176,8 @@ const calculateMetricTrend = async (
   tz: string,
   anchorDay?: string,
   flagged: FlaggedWindow[] = [],
-): Promise<{ currentValue: number; history: TrendHistoryPoint[] }> => {
+  outlierThreshold?: number,
+): Promise<{ currentValue: number; dailyValues: TrendDailyValue[]; history: TrendHistoryPoint[] }> => {
   const multiplier = aggregation === 'mean' ? 1 : displayPeriodMultipliers[displayPeriod]
   const warmupDays = lookbackDays + warmupLength(halfLifeDays, multiplier)
   const sources = await sourceFilterFor(user, metric)
@@ -170,6 +202,7 @@ const calculateMetricTrend = async (
   const emaValueSql = missingDays === 'zero' ? 'COALESCE(ema_value, 0) AS ema_value' : 'ema_value'
   const sourceFilterSql = sources ? '\n          AND source = ANY($8)' : ''
   const flaggedSql = flaggedTrendSql(params, flagged, tz)
+  const gateSql = outlierGateSql(params, outlierThreshold)
 
   const result = await query(
     user,
@@ -183,7 +216,7 @@ const calculateMetricTrend = async (
           AND deleted_at IS NULL${sourceFilterSql}`
         : undefined,
     )},
-    daily_values AS (
+    raw_days AS (
       SELECT
         d.day,
         t.daily_value
@@ -200,6 +233,9 @@ const calculateMetricTrend = async (
         GROUP BY day
       ) t ON d.day = t.day
     ),
+    daily_values AS (
+      ${gateSql}
+    ),
     ema_calc AS (
       SELECT
         dv.day,
@@ -212,8 +248,10 @@ const calculateMetricTrend = async (
       ) dv2
       GROUP BY dv.day
     )
-    SELECT day::text AS day, ${emaValueSql}
+    SELECT day::text AS day, ${emaValueSql}, measured_value,
+      measured_value IS NOT NULL AND daily_value IS NULL AS outlier
     FROM ema_calc
+    JOIN daily_values USING (day)
     WHERE day >= ${today} - INTERVAL '1 day' * $2::integer
     ORDER BY day
     `,
@@ -227,9 +265,17 @@ const calculateMetricTrend = async (
       value: Number(row.ema_value),
     }))
 
+  const dailyValues: TrendDailyValue[] = result.rows
+    .filter((row) => row.measured_value !== null)
+    .map((row) => ({
+      date: row.day as string,
+      value: Number(row.measured_value),
+      ...(row.outlier ? { outlier: true as const } : {}),
+    }))
+
   const currentValue = history.length > 0 ? history[history.length - 1].value : 0
 
-  return { currentValue, history }
+  return { currentValue, dailyValues, history }
 }
 
 /**
@@ -725,13 +771,16 @@ const getMetricTrend = async (
       ? 'zero'
       : (input.missing_days ?? (getMetricAggregation(pattern, customMetrics) === 'sum' ? 'zero' : 'skip'))
 
+  const outlierThreshold =
+    metricAggregation === 'mean' && missingDays === 'skip' ? input.outlier_threshold : undefined
+
   const anchorDay = anchorDayOf(input.end, tz)
   const multiplier = metricAggregation === 'mean' ? 1 : displayPeriodMultipliers[displayPeriod]
   const end = anchorDay === undefined ? new Date() : dayEndInTz(anchorDay, tz)
   const readDays = lookbackDays + warmupLength(halfLifeDays, multiplier) + 2
   const start = new Date(end.getTime() - readDays * DAY_MS)
   const flagged = await loadFlaggedWindows(user, start, end, input.exclude_flagged)
-  const [{ currentValue, history }, excludedPoints] = await Promise.all([
+  const [{ currentValue, dailyValues, history }, excludedPoints] = await Promise.all([
     calculateMetricTrend(
       user,
       pattern as MetricType,
@@ -743,6 +792,7 @@ const getMetricTrend = async (
       tz,
       anchorDay,
       flagged,
+      outlierThreshold,
     ),
     countFlaggedSamples(user, [pattern], flagged, start, end),
   ])
@@ -750,6 +800,7 @@ const getMetricTrend = async (
   return {
     aggregation: metricAggregation,
     current_value: currentValue,
+    ...(input.include_daily && metricAggregation === 'mean' ? { daily_values: dailyValues } : {}),
     display_period: displayPeriod,
     display_unit: metricDisplayUnit(metricAggregation, getMetricUnit(pattern, customMetrics), displayPeriod),
     ...flaggedExclusion(flagged, { excluded_points: excludedPoints }),
@@ -757,6 +808,7 @@ const getMetricTrend = async (
     history,
     lookback_days: lookbackDays,
     missing_days: missingDays,
+    ...(outlierThreshold === undefined ? {} : { outlier_threshold: outlierThreshold }),
     pattern,
     source_type: sourceType,
   }
@@ -766,7 +818,7 @@ export const getTrend = async (user: string, input: GetTrendInput): Promise<Tren
   const {
     aggregation = 'count',
     display_period: displayPeriod = 'monthly',
-    half_life_days: halfLifeDays = 15,
+    half_life_days: halfLifeDays = defaultTrendHalfLifeDays(input),
     lookback_days: requestedLookbackDays = 90,
     pattern = '',
     source_type: sourceType,

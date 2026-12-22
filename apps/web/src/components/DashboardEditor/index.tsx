@@ -8,6 +8,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'preact/hooks'
 
+import { parseOutlierThreshold } from '../../pages/Chart/chartMeasures'
 import { tagList } from '../../pages/Journal/journal-list'
 import { fetchCorrelationSelectors } from '../../state/api'
 import { SPARKLINE_DEFAULT_COLOR } from '../../theme'
@@ -32,13 +33,16 @@ const JOURNAL_CONFIG_KEYS = [
   'journal_tags',
 ] as const
 
-/** A trend card's config on another source: the journal takes no pattern, the others no journal filters. */
+const METRIC_MEAN_KEYS = ['outlier_threshold', 'show_daily'] as const
+
+const SOURCE_KEYS: readonly string[] = [...JOURNAL_CONFIG_KEYS, ...METRIC_MEAN_KEYS, 'pattern']
+
+/**
+ * A trend card's config on another source: the journal takes no pattern, the others no journal filters, and only
+ * metrics have daily averages and outliers.
+ */
 const withTrendSource = (config: ConfigValues, source_type: string): ConfigValues => {
-  const rest = Object.fromEntries(
-    Object.entries(config).filter(
-      ([key]) => !(JOURNAL_CONFIG_KEYS as readonly string[]).includes(key) && key !== 'pattern',
-    ),
-  )
+  const rest = Object.fromEntries(Object.entries(config).filter(([key]) => !SOURCE_KEYS.includes(key)))
   return source_type === 'journal'
     ? { ...rest, source_type }
     : { ...rest, ...(config.pattern === undefined ? {} : { pattern: config.pattern }), source_type }
@@ -181,7 +185,6 @@ const widgetTemplates: WidgetTemplate[] = [
     allowedSections: ['charts'],
     defaultConfig: () => ({
       display_period: 'monthly',
-      half_life_days: 15,
       lookback_days: 90,
       pattern: 'coffee',
       source_type: 'activity_type',
@@ -568,6 +571,35 @@ export function DashboardEditor({
                 <option value="monthly">Monthly</option>
               </select>
             </div>
+            {configValues.source_type === 'metric' &&
+              ((configValues.aggregation as string) ?? 'mean') === 'mean' && (
+                <>
+                  <div class="form-group">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={configValues.show_daily === true}
+                        onChange={(e) => updateConfig('show_daily', (e.target as HTMLInputElement).checked)}
+                      />{' '}
+                      Show daily averages as dots
+                    </label>
+                  </div>
+                  <div class="form-group">
+                    <label>Ignore outliers beyond (in the metric's unit)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={(configValues.outlier_threshold as number) ?? ''}
+                      placeholder="Off"
+                      onChange={(e) => {
+                        const value = parseOutlierThreshold((e.target as HTMLInputElement).value)
+                        setConfigValues((prev) => withConfigValue(prev, 'outlier_threshold', value))
+                      }}
+                    />
+                  </div>
+                </>
+              )}
           </div>
         )
 

@@ -95,7 +95,9 @@ import { breakdownOptions } from './breakdownOptions'
 import {
   aggregationOptions,
   filterPatch,
+  halfLifeOnChange,
   halfLifeOptions,
+  isMetricMeanTrend,
   MEASURE_HALF_LIFE_DEFAULT,
   type MeasureChoice,
   measureParams,
@@ -106,6 +108,7 @@ import {
   parseAggregation,
   parseChartMode,
   parseMeasureQuery,
+  parseOutlierThreshold,
   sourceDefaultAggregation,
   toggleBreakdownField,
   trendFilterPatch,
@@ -173,7 +176,9 @@ interface ChartState extends ScatterState, JournalState {
   lookback_days: number
   measure: MeasureChoice
   missing_days: MissingDaysChoice
+  outlier_threshold: number | undefined
   pattern: string
+  show_daily: boolean
   since: string
   source_type: SourceType
   activity_type_id: string
@@ -222,6 +227,8 @@ function parseQuery(query: Record<string, string>): ChartState {
     ...measureState,
     lookback_days: parseLookbackDays(query.lookback_days),
     missing_days: query.missing_days === 'zero' || query.missing_days === 'skip' ? query.missing_days : '',
+    outlier_threshold: parseOutlierThreshold(query.outlier_threshold),
+    show_daily: query.show_daily !== 'false',
     ...(journal ? parseJournalQuery(query) : EMPTY_JOURNAL_STATE),
     pattern: query.source_type === LEGACY_CATEGORY_SOURCE || journal ? '' : (query.pattern ?? ''),
     since: parseSinceQuery(query.since),
@@ -233,6 +240,19 @@ function parseQuery(query: Record<string, string>): ChartState {
 /** The journal source's filters, as URL, query and card config fields; none for another source. */
 const journalParamsOf = (state: ChartState): JournalChartFilters =>
   state.source_type === 'journal' ? journalFilters(state) : {}
+
+/** What only a metric's trend takes, as URL and card config fields; none for another source. */
+const metricTrendParamsOf = (
+  state: ChartState,
+): { missing_days?: TrendMissingDays; outlier_threshold?: number; show_daily?: boolean } => ({
+  ...(state.source_type === 'metric' && state.missing_days ? { missing_days: state.missing_days } : {}),
+  ...(isMetricMeanTrend(state)
+    ? {
+        ...(state.outlier_threshold ? { outlier_threshold: state.outlier_threshold } : {}),
+        show_daily: state.show_daily,
+      }
+    : {}),
+})
 
 /** A trend's pattern: the journal takes none. */
 const trendPatternOf = (state: ChartState): { pattern?: string } =>
@@ -264,7 +284,7 @@ function syncUrl(state: ChartState, origin: ChartOrigin | null) {
   if (state.chart_type === 'trend') {
     if (!measureTrend) params.set('display_period', state.display_period)
     params.set('half_life_days', String(state.half_life_days))
-    if (state.source_type === 'metric' && state.missing_days) params.set('missing_days', state.missing_days)
+    for (const [key, value] of Object.entries(metricTrendParamsOf(state))) params.set(key, String(value))
   } else {
     params.set('bucket_size', state.bucket_size)
   }
@@ -417,6 +437,7 @@ function SourcePicker({
               ...EMPTY_JOURNAL_STATE,
               measure: '',
               missing_days: '',
+              outlier_threshold: undefined,
               pattern: '',
               source_type,
               ...(source_type !== 'activity_type' && scatter ? { chart_type: 'trend' as const } : {}),
@@ -619,6 +640,43 @@ function ScatterControls({
   )
 }
 
+/** For a metric's average trend: the outlier threshold, for one that skips missing days, and the daily dots. */
+function MetricMeanControls({
+  state,
+  onUpdate,
+}: {
+  state: ChartState
+  onUpdate: (patch: Partial<ChartState>) => void
+}) {
+  return (
+    <>
+      {state.missing_days !== 'zero' && (
+        <label title="Leaves a day out of the trend when it is further than this from the median of the 7 days before it">
+          Ignore outliers beyond
+          <input
+            type="number"
+            min={0}
+            step="any"
+            value={state.outlier_threshold ?? ''}
+            placeholder="Off"
+            onChange={(e) =>
+              onUpdate({ outlier_threshold: parseOutlierThreshold((e.target as HTMLInputElement).value) })
+            }
+          />
+        </label>
+      )}
+      <label class="breakdown-checkbox chart-scatter-collapse">
+        <input
+          type="checkbox"
+          checked={state.show_daily}
+          onChange={() => onUpdate({ show_daily: !state.show_daily })}
+        />
+        Daily averages
+      </label>
+    </>
+  )
+}
+
 function ChartControls({
   firstDay,
   state,
@@ -767,6 +825,8 @@ function ChartControls({
             </select>
           </label>
         )}
+
+        {isMetricMeanTrend(state) && <MetricMeanControls state={state} onUpdate={onUpdate} />}
       </div>
     </div>
   )
@@ -833,7 +893,13 @@ function TrendDisplay({ params, menu }: { params: FetchTrendParams; menu: Compon
         </div>
         {menu}
       </div>
-      <TrendLineChart data={single.data} xDomain={single.xDomain} color={CHART_PRIMARY} height={350} />
+      <TrendLineChart
+        data={single.data}
+        dailyValues={trendQuery.data.daily_values}
+        xDomain={single.xDomain}
+        color={CHART_PRIMARY}
+        height={350}
+      />
       {params.measure && (
         <p class="chart-caption">
           {activityMeasureLabels[params.measure]}, decaying with a {params.half_life_days}-day half-life
@@ -1093,7 +1159,7 @@ function buildWidgetFromState(
       ...breakdownConfig,
       half_life_days: state.half_life_days,
       ...range,
-      ...(state.source_type === 'metric' && state.missing_days ? { missing_days: state.missing_days } : {}),
+      ...metricTrendParamsOf(state),
       ...trendPatternOf(state),
       source_type: state.source_type,
       ...(state.activity_type_id ? { tag_definition_id: state.activity_type_id } : {}),
@@ -1270,7 +1336,8 @@ export function Chart() {
 
   const handleUpdate = useCallback(
     (patch: Partial<ChartState>) => {
-      const next = { ...state, ...patch }
+      const patched = { ...state, ...patch }
+      const next = { ...patched, half_life_days: halfLifeOnChange(state, patched) }
       setState(next)
       syncUrl(next, origin)
     },
@@ -1379,6 +1446,9 @@ export function Chart() {
             lookback_days,
             ...(state.source_type === 'metric' && state.missing_days
               ? { missing_days: state.missing_days }
+              : {}),
+            ...(isMetricMeanTrend(state)
+              ? { include_daily: state.show_daily, outlier_threshold: state.outlier_threshold }
               : {}),
             ...trendPatternOf(state),
             ...journalParams,
