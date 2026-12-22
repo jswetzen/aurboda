@@ -3,7 +3,8 @@
  *
  * Three goal types via discriminated union on `goal_type`:
  * - `metric`: windowed sum of a predefined metric (e.g., "70k steps per week")
- * - `trend`: EMA trend value against a target (e.g., "keep trend below 0.7/month")
+ * - `trend`: EMA trend value against a target (e.g., "keep trend below 0.7/month"), or a metric's trend on
+ *   its way to a target value (e.g., "weight to 78 kg by 1 April")
  * - `measure`: windowed max or sum of a list-item measure of an activity type (e.g. "Bench Press
  *   e1RM at least 100 kg over 30 days")
  */
@@ -18,7 +19,7 @@ import {
   muscleGroupFilterWithoutGroup,
   muscleGroupFilterWithoutSummedMeasure,
 } from './chart-data.ts'
-import { activityTypeSchema, baseResponseSchema, metricTypeSchema } from './common.ts'
+import { activityTypeSchema, baseResponseSchema, dateOnlySchema, metricTypeSchema } from './common.ts'
 import { trendMeasureShape, trendDisplayPeriodSchema, trendSourceTypeSchema } from './trends.ts'
 
 /**
@@ -97,6 +98,39 @@ export const metricGoalSchema = z
 
 export type MetricGoal = z.infer<typeof metricGoalSchema>
 
+export const trendGoalTargetSchema = z
+  .object({
+    date: dateOnlySchema.optional().meta({
+      description:
+        'The day to arrive (YYYY-MM-DD), after the start date; not together with rate_pct_per_week',
+    }),
+    rate_pct_per_week: z.number().positive().max(5).optional().meta({
+      description:
+        'Planned pace as percent of the start value per week, always positive (the direction comes from start and target); not together with date',
+    }),
+    start_date: dateOnlySchema.optional().meta({
+      description: "The day the goal starts (YYYY-MM-DD); the server fills in the user's today when left out",
+    }),
+    start_value: z.number().positive().optional().meta({
+      description:
+        'The value the goal starts from; when left out the server fills in the trend on start_date, or its first value after it',
+    }),
+    value: z.number().positive().meta({ description: "The value to reach, in the metric's storage unit" }),
+  })
+  .refine((data) => data.date === undefined || data.rate_pct_per_week === undefined, {
+    message: 'Set a target date or a weekly rate, not both',
+  })
+  .refine((data) => data.date === undefined || data.start_date === undefined || data.date > data.start_date, {
+    message: 'The target date must be after the start date',
+    path: ['date'],
+  })
+  .meta({
+    description: 'A value for the trend to reach, optionally by a date or at a weekly rate',
+    id: 'TrendGoalTarget',
+  })
+
+export type TrendGoalTarget = z.infer<typeof trendGoalTargetSchema>
+
 export const trendGoalSchema = z
   .object({
     aggregation: z.enum(['count', 'sum', 'mean']).optional().meta({
@@ -112,16 +146,33 @@ export const trendGoalSchema = z
     min: z.number().optional().meta({ description: 'Minimum target value' }),
     pattern: z.string().meta({ description: 'Activity type name, metric name, or category path' }),
     source_type: goalTrendSourceTypeSchema.meta({ description: 'Type of data source for the trend' }),
+    target: trendGoalTargetSchema.optional().meta({
+      description:
+        'A value for the trend of a metric to reach, instead of min/max. Needs source_type metric and aggregation mean (or unset).',
+    }),
     ...trendMeasureShape,
   })
-  .refine((data) => data.min !== undefined || data.max !== undefined, {
-    message: 'At least one of min or max must be specified',
+  .refine((data) => data.min !== undefined || data.max !== undefined || data.target !== undefined, {
+    message: 'At least one of min, max or target must be specified',
   })
+  .refine((data) => data.target === undefined || (data.min === undefined && data.max === undefined), {
+    message: 'A goal with a target cannot have a min or max',
+    path: ['target'],
+  })
+  .refine(
+    (data) =>
+      data.target === undefined ||
+      (data.source_type === 'metric' &&
+        data.measure === undefined &&
+        (data.aggregation === undefined || data.aggregation === 'mean')),
+    { message: 'A target needs a metric averaged with mean', path: ['target'] },
+  )
   .refine((data) => data.min === undefined || data.max === undefined || data.min <= data.max, {
     message: 'Min must be less than or equal to max',
   })
   .meta({
-    description: 'Trend goal: EMA trend value, or the decaying best of a measure, against a target',
+    description:
+      'Trend goal: EMA trend value, or the decaying best of a measure, against a min and/or max; or a metric trend on its way to a target value',
     id: 'TrendGoal',
   })
 
@@ -244,6 +295,106 @@ export const metricGoalProgressSchema = z
 
 export type MetricGoalProgress = z.infer<typeof metricGoalProgressSchema>
 
+export const trendGoalTargetStatusSchema = z
+  .enum(['no_data', 'reached', 'not_enough_data', 'not_approaching', 'projected'])
+  .meta({
+    description:
+      'no_data: the trend has no value; reached: at or past the target; not_enough_data: less than 14 days of trend; not_approaching: flat, moving away, or more than ten years off at the current pace; projected: see projection',
+    id: 'TrendGoalTargetStatus',
+  })
+
+export type TrendGoalTargetStatus = z.infer<typeof trendGoalTargetStatusSchema>
+
+export const trendGoalTargetNoteSchema = z
+  .object({
+    code: z.enum(['plan_rate', 'pace', 'far_target', 'low_bmi']).meta({
+      description:
+        'plan_rate / pace: the pace the plan needs, or the actual pace, is above 0.5 (info), 1 (warning) or 1.5 (strong) percent of body weight per week; far_target: the target is more than 30 percent or 50 kg from the start; low_bmi: the target is below a BMI of 18.5',
+    }),
+    level: z.enum(['info', 'warning', 'strong']),
+  })
+  .meta({ description: 'A health note on a weight target goal', id: 'TrendGoalTargetNote' })
+
+export type TrendGoalTargetNote = z.infer<typeof trendGoalTargetNoteSchema>
+
+export const trendGoalTargetProjectionSchema = z
+  .object({
+    earliest: z.string().meta({ description: 'The earliest arrival day (YYYY-MM-DD)' }),
+    expected: z
+      .string()
+      .meta({ description: 'The arrival day at the pace of the last 28 days (YYYY-MM-DD)' }),
+    latest: z.string().optional().meta({
+      description: 'The latest arrival day (YYYY-MM-DD); absent when one of the paces never arrives',
+    }),
+  })
+  .meta({
+    description: 'Arrival days when the trend goes on at its pace of the last 14, 28 and 42 days',
+    id: 'TrendGoalTargetProjection',
+  })
+
+export type TrendGoalTargetProjection = z.infer<typeof trendGoalTargetProjectionSchema>
+
+export const trendGoalTargetPlanSchema = z
+  .object({
+    ahead_by: z.number().meta({
+      description: 'How much closer to the target the trend is than planned for today; negative when behind',
+    }),
+    date: z.string().meta({ description: 'The planned arrival day (YYYY-MM-DD)' }),
+    rate_pct_per_week: z
+      .number()
+      .meta({ description: 'Planned pace in percent of the start value per week, never negative' }),
+    rate_per_week: z.number().meta({ description: 'Planned change per week, negative when going down' }),
+    required_pct_per_week: z.number().optional().meta({
+      description: 'required_per_week in percent of the current trend, never negative',
+    }),
+    required_per_week: z.number().optional().meta({
+      description:
+        'Change per week needed from today to arrive on the planned day, negative when going down; absent once reached or when that day is not ahead',
+    }),
+    value_today: z.number().meta({ description: "The plan's value today" }),
+  })
+  .meta({
+    description: 'The straight line from start to target, for a goal with a date or a weekly rate',
+    id: 'TrendGoalTargetPlan',
+  })
+
+export type TrendGoalTargetPlan = z.infer<typeof trendGoalTargetPlanSchema>
+
+export const trendGoalTargetProgressSchema = z
+  .object({
+    date: z.string().optional().meta({ description: "The goal's target date (YYYY-MM-DD)" }),
+    notes: z.array(trendGoalTargetNoteSchema).meta({ description: 'Health notes, for weight goals only' }),
+    pace_pct_per_week: z
+      .number()
+      .optional()
+      .meta({ description: 'pace_per_week in percent of the current trend, negative when going down' }),
+    pace_per_week: z.number().optional().meta({
+      description: "The trend's change per week over the last 28 days, negative when going down",
+    }),
+    plan: trendGoalTargetPlanSchema.optional(),
+    progress: z
+      .number()
+      .min(0)
+      .max(1)
+      .optional()
+      .meta({ description: 'Share of the way from start to target, 0 to 1' }),
+    projection: trendGoalTargetProjectionSchema
+      .optional()
+      .meta({ description: 'Only when status is projected' }),
+    rate_pct_per_week: z
+      .number()
+      .optional()
+      .meta({ description: "The goal's planned pace in percent of the start value per week" }),
+    remaining: z.number().optional().meta({ description: 'Distance left to the target, 0 when reached' }),
+    start_date: z.string().optional().meta({ description: 'The day the goal starts (YYYY-MM-DD)' }),
+    start_value: z.number().optional().meta({ description: 'The value the goal starts from' }),
+    status: trendGoalTargetStatusSchema,
+    value: z.number().meta({ description: 'The value to reach' }),
+  })
+  .meta({ description: "A target goal's progress and projection", id: 'TrendGoalTargetProgress' })
+
+export type TrendGoalTargetProgress = z.infer<typeof trendGoalTargetProgressSchema>
+
 export const trendGoalProgressSchema = z
   .object({
     current: z
@@ -257,6 +408,9 @@ export const trendGoalProgressSchema = z
     min: z.number().optional(),
     pattern: z.string().meta({ description: 'Source pattern name' }),
     source_type: goalTrendSourceTypeSchema,
+    target: trendGoalTargetProgressSchema
+      .optional()
+      .meta({ description: 'Only for a goal with a target, which then has no min or max' }),
     ...trendMeasureShape,
   })
   .meta({ description: 'Progress for a trend goal', id: 'TrendGoalProgress' })
@@ -329,6 +483,12 @@ export const widgetGoalProgressSchema = z
     losing_tomorrow: z.number().meta({ description: 'Value dropping off tomorrow (0 for trend goals)' }),
     max: z.number().optional(),
     min: z.number().optional(),
+    projected_earliest: z.string().optional().meta({
+      description: 'Target goals only: the earliest projected arrival day (YYYY-MM-DD)',
+    }),
+    projected_latest: z.string().optional().meta({
+      description: 'Target goals only: the latest projected arrival day (YYYY-MM-DD); absent when open-ended',
+    }),
     streak_days: z.number().int().min(1).optional().meta({
       description: 'The streak length to show: for open, the day today would make; absent when no streak',
     }),
@@ -337,6 +497,14 @@ export const widgetGoalProgressSchema = z
       .optional()
       .meta({ description: 'open only: how much more today needs, in `unit`' }),
     streak_state: goalStreakStateSchema.optional(),
+    target_progress: z.number().min(0).max(1).optional().meta({
+      description: 'Target goals only: share of the way from start to target, 0 to 1',
+    }),
+    target_reached: z
+      .boolean()
+      .optional()
+      .meta({ description: 'Target goals only: whether the trend is at or past the target' }),
+    target_value: z.number().optional().meta({ description: 'Target goals only: the value to reach' }),
     title: z.string().meta({ description: 'Display title for the goal' }),
     unit: z.string().meta({ description: 'Display unit (e.g., "min", "count", "per month")' }),
   })
@@ -434,17 +602,35 @@ export const goalHistorySummarySchema = z
 
 export type GoalHistorySummary = z.infer<typeof goalHistorySummarySchema>
 
+export const goalHistoryPlanSchema = z
+  .object({
+    date: z.string().meta({ description: 'The planned arrival day (YYYY-MM-DD)' }),
+    start_date: z.string().meta({ description: "The plan's first day (YYYY-MM-DD)" }),
+    start_value: z.number(),
+    value: z.number().meta({ description: 'The value to reach' }),
+  })
+  .meta({ description: "The straight line of a target goal's plan", id: 'GoalHistoryPlan' })
+
+export type GoalHistoryPlan = z.infer<typeof goalHistoryPlanSchema>
+
 export const goalHistoryResponseSchema = baseResponseSchema
   .extend({
     bucket: goalHistoryBucketSchema,
     days: z.array(goalHistoryDaySchema).optional().meta({ description: 'Per-day history (bucket=day)' }),
     goal: goalSchema,
-    max: z.number().optional().meta({ description: 'Maximum target every day is judged against' }),
-    min: z.number().optional().meta({ description: 'Minimum target every day is judged against' }),
+    max: z.number().optional().meta({
+      description: 'Maximum target every day is judged against; the target value when going down to it',
+    }),
+    min: z.number().optional().meta({
+      description: 'Minimum target every day is judged against; the target value when going up to it',
+    }),
     months: z
       .array(goalHistoryMonthSchema)
       .optional()
       .meta({ description: 'Per-month day counts (bucket=month)' }),
+    plan: goalHistoryPlanSchema
+      .optional()
+      .meta({ description: 'Only for a target goal with a date or a weekly rate' }),
     summary: goalHistorySummarySchema,
     unit: z.string().meta({ description: 'Metric storage unit, or the trend display unit' }),
   })
@@ -504,15 +690,30 @@ export const goalStatus = (value: number, min?: number, max?: number): GoalDaySt
   return 'below'
 }
 
+/** On the way down the target is a maximum, on the way up a minimum. */
+export const targetBounds = (value: number, startValue: number): { max?: number; min?: number } =>
+  startValue > value ? { max: value } : { min: value }
+
+/**
+ * What the current value is judged against. A target stays out of the progress's own `min` and `max`, since
+ * a goal over its `max` raises a notification.
+ */
+export const goalBounds = (progress: GoalProgress): { max?: number; min?: number } =>
+  progress.goal_type === 'trend' && progress.target
+    ? targetBounds(progress.target.value, progress.target.start_value ?? progress.current)
+    : { max: progress.max, min: progress.min }
+
 const calendarWindow = (progress: GoalProgress): boolean =>
   progress.goal_type !== 'trend' && isCalendarBasedUnit(parseDuration(progress.window).unit)
 
-/**
- * A goal's streak from its live progress and its finished on-target days ending yesterday. A goal
- * whose value can only grow during the day (a min, no max, a calendar window) is locked once met;
- * any other goal met today counts today only when the day is over.
- */
-export const goalStreak = (progress: GoalProgress, completedDays: number): GoalStreak | undefined => {
+/** Only while the target is reached: the days on the way there are no streak. */
+const targetStreak = (progress: TrendGoalProgress, completedDays: number): GoalStreak | undefined => {
+  const { max, min } = goalBounds(progress)
+  const reached = progress.target?.status !== 'no_data' && goalStatus(progress.current, min, max) === 'met'
+  return reached && completedDays > 0 ? { days: completedDays, state: 'on_target' } : undefined
+}
+
+const boundsStreak = (progress: GoalProgress, completedDays: number): GoalStreak | undefined => {
   const status = goalStatus(progress.current, progress.min, progress.max)
   if (status === 'over') return undefined
   if (status === 'met') {
@@ -542,3 +743,14 @@ export const goalStreak = (progress: GoalProgress, completedDays: number): GoalS
     state: 'open',
   }
 }
+
+/**
+ * A goal's streak from its live progress and its finished on-target days ending yesterday. A goal
+ * whose value can only grow during the day (a min, no max, a calendar window) is locked once met;
+ * any other goal met today counts today only when the day is over. A target goal has a streak only while
+ * its target is reached.
+ */
+export const goalStreak = (progress: GoalProgress, completedDays: number): GoalStreak | undefined =>
+  progress.goal_type === 'trend' && progress.target
+    ? targetStreak(progress, completedDays)
+    : boundsStreak(progress, completedDays)

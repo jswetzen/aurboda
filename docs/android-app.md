@@ -623,7 +623,10 @@ These `AppWidgetProvider`s live in `widget/`:
   its rows scroll. Tapping it opens the Goals page. A row's middle hint shows the
   goal's streak (`streak_days` / `streak_state` / `streak_needed_today` on the
   widget response, worded by the pure `goalHint` in `GoalsWidgetModel.kt`) in
-  place of, or before, the "tomorrow" amount, on one line.
+  place of, or before, the "tomorrow" amount, on one line. A goal with a target
+  value (`target_value`, `target_progress`, `target_reached`,
+  `projected_earliest`, `projected_latest`) fills its bar by the share of the way
+  done and shows its projected arrival there instead.
 - **Challenge** (`ChallengeWidgetProvider`, min 2×2, resizable): the race chart
   and leaderboard of **one** challenge, hosted or joined. When the widget is
   placed the launcher opens `ChallengeWidgetConfigActivity` (a Compose list of

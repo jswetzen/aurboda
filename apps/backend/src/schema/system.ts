@@ -323,6 +323,11 @@ export const systemTables: Record<string, string> = {
       measure         VARCHAR(20),
       filter_field    VARCHAR(100),
       filter_value    TEXT,
+      target_value    DOUBLE PRECISION,
+      target_date     DATE,
+      target_rate_pct DOUBLE PRECISION,
+      start_date      DATE,
+      start_value     DOUBLE PRECISION,
       created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )

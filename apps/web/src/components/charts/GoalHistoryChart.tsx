@@ -1,15 +1,19 @@
-import type { GoalHistoryDay, GoalHistoryMonth } from '@aurboda/api-spec'
+import type { GoalHistoryDay, GoalHistoryMonth, GoalHistoryPlan } from '@aurboda/api-spec'
 
 import * as d3 from 'd3'
 import { useEffect, useRef } from 'preact/hooks'
 
 import {
+  clipPlan,
+  dayColor,
   dayTooltip,
   monthLabel,
   monthTooltip,
   statusColor,
   targetBandColor,
+  type PlanPoint,
   trendLineColor,
+  yDomainAround,
   yDomainTop,
 } from './goal-history-chart-utils'
 import './GoalHistoryChart.css'
@@ -22,6 +26,9 @@ export interface GoalHistoryChartProps {
   min?: number
   max?: number
   mode: GoalHistoryChartMode
+  /** A goal on its way to a target value: drawn around its data, with the target as a line. */
+  isTarget?: boolean
+  plan?: GoalHistoryPlan
   formatValue: (v: number) => string
   height?: number
 }
@@ -36,6 +43,7 @@ interface TooltipCtx {
 
 const DAY_MS = 86400000
 const PARTIAL_OPACITY = 0.45
+const MANY_DAYS = 120
 
 const dayStart = (date: string): Date => new Date(`${date}T00:00:00Z`)
 
@@ -61,6 +69,16 @@ const bindTooltip = (
     })
 }
 
+const renderTargetLine = (g: Group, y: d3.ScaleLinear<number, number>, innerWidth: number, value: number) =>
+  g
+    .append('line')
+    .attr('x1', 0)
+    .attr('x2', innerWidth)
+    .attr('y1', y(value))
+    .attr('y2', y(value))
+    .attr('stroke', statusColor.met)
+    .attr('stroke-dasharray', '4,3')
+
 const renderTarget = (
   g: Group,
   y: d3.ScaleLinear<number, number>,
@@ -76,16 +94,7 @@ const renderTarget = (
     .attr('y', bandTop)
     .attr('height', Math.max(y(min ?? 0) - bandTop, 0))
     .attr('fill', targetBandColor)
-  for (const v of [min, max]) {
-    if (v === undefined) continue
-    g.append('line')
-      .attr('x1', 0)
-      .attr('x2', innerWidth)
-      .attr('y1', y(v))
-      .attr('y2', y(v))
-      .attr('stroke', statusColor.met)
-      .attr('stroke-dasharray', '4,3')
-  }
+  for (const v of [min, max]) if (v !== undefined) renderTargetLine(g, y, innerWidth, v)
 }
 
 const renderDayAxes = (
@@ -143,6 +152,25 @@ const renderBars = (
   }
 }
 
+/** The middle of a day on the x axis. */
+const dayX = (x: d3.ScaleTime<number, number>, date: string): number =>
+  x(new Date(dayStart(date).getTime() + DAY_MS / 2))
+
+const renderPlan = (
+  g: Group,
+  [from, to]: [PlanPoint, PlanPoint],
+  x: d3.ScaleTime<number, number>,
+  y: d3.ScaleLinear<number, number>,
+) =>
+  g
+    .append('line')
+    .attr('x1', dayX(x, from.date))
+    .attr('x2', dayX(x, to.date))
+    .attr('y1', y(from.value))
+    .attr('y2', y(to.value))
+    .attr('stroke', statusColor.below)
+    .attr('stroke-dasharray', '6,4')
+
 const renderLine = (
   g: Group,
   days: GoalHistoryDay[],
@@ -150,8 +178,9 @@ const renderLine = (
   y: d3.ScaleLinear<number, number>,
   formatValue: (v: number) => string,
   ctx: TooltipCtx,
+  isTarget: boolean,
 ) => {
-  const cx = (day: GoalHistoryDay) => x(new Date(dayStart(day.date).getTime() + DAY_MS / 2))
+  const cx = (day: GoalHistoryDay) => dayX(x, day.date)
   const line = d3
     .line<GoalHistoryDay>()
     .x(cx)
@@ -167,11 +196,11 @@ const renderLine = (
       .append('circle')
       .attr('cx', cx(day))
       .attr('cy', y(day.value))
-      .attr('r', 3)
-      .attr('fill', day.partial ? 'none' : statusColor[day.status])
-      .attr('stroke', statusColor[day.status])
+      .attr('r', days.length > MANY_DAYS ? 1.5 : 3)
+      .attr('fill', day.partial ? 'none' : dayColor(day.status, isTarget))
+      .attr('stroke', dayColor(day.status, isTarget))
       .attr('stroke-width', day.partial ? 1.5 : 0)
-    bindTooltip(circle, dayTooltip(day, formatValue), ctx)
+    bindTooltip(circle, dayTooltip(day, formatValue, isTarget), ctx)
   }
 }
 
@@ -182,19 +211,27 @@ const renderDays = (
   innerHeight: number,
   ctx: TooltipCtx,
 ) => {
-  const { days, formatValue, max, min, mode } = props
+  const { days, formatValue, isTarget = false, max, min, mode, plan } = props
   const first = dayStart(days[0].date)
   const last = new Date(dayStart(days[days.length - 1].date).getTime() + DAY_MS)
   const x = d3.scaleTime().domain([first, last]).range([0, innerWidth])
   const dataMax = d3.max(days, (d) => d.value) ?? 0
+  const target = isTarget ? (max ?? min) : undefined
+  const planLine = plan && clipPlan(plan, days[0].date, days[days.length - 1].date)
   const y = d3
     .scaleLinear()
-    .domain([0, yDomainTop(dataMax, min, max)])
+    .domain(
+      target === undefined
+        ? [0, yDomainTop(dataMax, min, max)]
+        : yDomainAround([target, ...days.map((d) => d.value), ...(planLine ?? []).map((p) => p.value)]),
+    )
     .range([innerHeight, 0])
 
-  renderTarget(g, y, innerWidth, min, max)
+  if (target === undefined) renderTarget(g, y, innerWidth, min, max)
+  else renderTargetLine(g, y, innerWidth, target)
+  if (planLine) renderPlan(g, planLine, x, y)
   renderDayAxes(g, x, y, innerHeight, formatValue)
-  if (mode === 'line') renderLine(g, days, x, y, formatValue, ctx)
+  if (mode === 'line') renderLine(g, days, x, y, formatValue, ctx, isTarget)
   else renderBars(g, days, x, y, innerHeight, formatValue, ctx)
 }
 
@@ -256,10 +293,12 @@ const renderMonths = (
 export function GoalHistoryChart({
   days,
   height = 220,
+  isTarget,
   max,
   min,
   mode,
   months,
+  plan,
   formatValue,
 }: GoalHistoryChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -287,9 +326,9 @@ export function GoalHistoryChart({
     if (mode === 'months') {
       if (months?.length) renderMonths(g, months, innerWidth, innerHeight, ctx)
     } else if (days?.length) {
-      renderDays(g, { days, formatValue, max, min, mode }, innerWidth, innerHeight, ctx)
+      renderDays(g, { days, formatValue, isTarget, max, min, mode, plan }, innerWidth, innerHeight, ctx)
     }
-  }, [days, months, min, max, mode, formatValue, height])
+  }, [days, months, min, max, mode, isTarget, plan, formatValue, height])
 
   if (isEmpty) return <div class="goal-history-chart-empty">No data for this range</div>
 

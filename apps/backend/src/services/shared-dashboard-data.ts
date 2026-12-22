@@ -21,6 +21,7 @@ import type {
   DashboardWidget,
   DayOverviewData,
   DayOverviewWindow,
+  GoalProgress,
   PeriodWindow,
   TopListFigures,
   TrendHistoryPoint,
@@ -874,8 +875,12 @@ const resolveHrZones = async (
   return { data: { hr_zone_start: hrZoneStart, zones }, type: 'hr_zones' }
 }
 
+/** Without a target goal's health notes: `low_bmi` tells a viewer about the owner's height. */
+const withoutTargetNotes = (goal: GoalProgress): GoalProgress =>
+  goal.goal_type === 'trend' && goal.target ? { ...goal, target: { ...goal.target, notes: [] } } : goal
+
 const resolveGoalProgress = async (user: string): Promise<WidgetData> => {
-  const goals = await getGoalsProgress(user)
+  const goals = (await getGoalsProgress(user)).map(withoutTargetNotes)
   return { data: { goals }, type: 'goal_progress' }
 }
 

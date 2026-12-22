@@ -5,6 +5,7 @@ import {
   type GoalDayStatus,
   type GoalHistoryDay,
   type GoalHistoryMonth,
+  type GoalHistoryPlan,
   type GoalHistoryQuery,
   type GoalHistoryResponse,
   type GoalHistorySummary,
@@ -16,6 +17,7 @@ import {
   metricUnits,
   type MetricType,
   parseDuration,
+  targetBounds,
   type TrendGoal,
 } from '@aurboda/api-spec'
 
@@ -29,6 +31,7 @@ import {
 import { type ChartFirstDaySource, getChartFirstDay } from './chart-first-day.ts'
 import { getCustomMetrics } from './custom-metrics.ts'
 import { dayKey, dayKeysEndingAt, dayStartInTz, shiftDayKey } from './day-keys.ts'
+import { targetPlanLine } from './goal-target.ts'
 import { measureGoalRound, measureGoalSessions } from './measure-goal-sessions.ts'
 import { getEffectiveGoals, getEffectiveHrZones, getUserTimezone } from './settings.ts'
 import { getTrend } from './trends.ts'
@@ -235,13 +238,28 @@ const measureGoalDays = async (
   })
 }
 
+export interface GoalDays {
+  days: GoalHistoryDay[]
+  max?: number
+  min?: number
+  plan?: GoalHistoryPlan
+  unit: string
+}
+
+/** A target goal is judged against its target, in the direction from its start or the first day returned. */
+const trendGoalBounds = (goal: TrendGoal, firstValue: number | undefined): { max?: number; min?: number } => {
+  if (!goal.target) return { max: goal.max, min: goal.min }
+  const start = goal.target.start_value ?? firstValue
+  return start === undefined ? {} : targetBounds(goal.target.value, start)
+}
+
 const trendGoalHistory = async (
   user: string,
   goal: TrendGoal,
   lookbackDays: number,
   todayKey: string,
   tz: string,
-): Promise<{ days: GoalHistoryDay[]; unit: string }> => {
+): Promise<GoalDays> => {
   const customMetrics = await getCustomMetrics(user)
   const trend = await getTrend(user, {
     aggregation: goal.aggregation,
@@ -256,13 +274,15 @@ const trendGoalHistory = async (
     source_type: goal.source_type,
     tz,
   })
+  const { max, min } = trendGoalBounds(goal, trend.history[0]?.value)
   const days = trend.history.map(({ date, value }) => ({
     date,
     partial: date === todayKey,
-    status: goalStatus(value, goal.min, goal.max),
+    status: goalStatus(value, min, max),
     value,
   }))
-  return { days, unit: trend.display_unit }
+  const plan = goal.target && targetPlanLine(goal.target)
+  return { days, max, min, ...(plan ? { plan } : {}), unit: trend.display_unit }
 }
 
 export const goalDaysAndUnit = async (
@@ -271,18 +291,21 @@ export const goalDaysAndUnit = async (
   query: GoalHistoryQuery,
   today: Date,
   tz: string,
-): Promise<{ days: GoalHistoryDay[]; unit: string }> => {
+): Promise<GoalDays> => {
   if (goal.goal_type === 'trend') {
     return trendGoalHistory(user, goal, query.lookback_days, dayKey(today, tz), tz)
   }
+  const { max, min } = goal
   const keys = dayKeysEndingAt(today, query.lookback_days + 1, tz)
   if (goal.goal_type === 'measure') {
     return {
       days: await measureGoalDays(user, goal, keys, today, tz),
+      max,
+      min,
       unit: activityMeasureUnits[goal.measure],
     }
   }
-  return { days: await metricGoalDays(user, goal, keys, today, tz), unit: metricUnits[goal.metric] }
+  return { days: await metricGoalDays(user, goal, keys, today, tz), max, min, unit: metricUnits[goal.metric] }
 }
 
 export const getGoalHistory = async (
@@ -294,7 +317,7 @@ export const getGoalHistory = async (
   const goal = goals.find((g) => g.id === goalId)
   if (!goal) return null
 
-  const [{ days, unit }, firstDay] = await Promise.all([
+  const [{ days, max, min, plan, unit }, firstDay] = await Promise.all([
     goalDaysAndUnit(user, goal, query, new Date(), tz),
     goalFirstDay(user, goal, tz),
   ])
@@ -303,8 +326,9 @@ export const getGoalHistory = async (
     bucket: query.bucket,
     ...(query.bucket === 'month' ? { months: foldMonths(days) } : { days }),
     goal,
-    max: goal.max,
-    min: goal.min,
+    max,
+    min,
+    ...(plan ? { plan } : {}),
     success: true,
     summary: summarize(days, streakDaysFrom(days, firstDay)),
     unit,

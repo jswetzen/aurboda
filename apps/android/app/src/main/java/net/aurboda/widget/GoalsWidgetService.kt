@@ -31,6 +31,7 @@ import net.aurboda.appJson
 private const val COLOR_BELOW_MIN = 0xFFF59E0B.toInt()  // Amber, the challenge chart's second member colour
 private const val COLOR_MET = 0xFF4CAF50.toInt()        // Green
 private const val COLOR_OVER_MAX = 0xFFF44336.toInt()   // Red
+private const val COLOR_ON_THE_WAY = 0xFF2196F3.toInt() // Blue, a target goal not there yet
 private const val COLOR_VALUE = 0xFFFFFFFF.toInt()
 private const val COLOR_STREAK_OPEN = 0xFFF9AB33.toInt()  // Call-to-action orange
 
@@ -112,7 +113,7 @@ class GoalsRemoteViewsFactory(private val context: Context) : RemoteViewsService
 
         views.setTextViewText(R.id.goal_label, goal.title)
 
-        val valueText = formatGoalValue(goal.current, goal.unit)
+        val valueText = goalValueText(goal)
         if (isGoalKeptAtZero(goal.min, goal.max, goal.current)) {
             views.setTextViewText(R.id.goal_value, "★ $valueText")
             views.setTextColor(R.id.goal_value, COLOR_MET)
@@ -123,12 +124,11 @@ class GoalsRemoteViewsFactory(private val context: Context) : RemoteViewsService
 
         views.setTextViewText(R.id.goal_losing, hintText(goalHint(goal)))
 
-        val target = goal.max ?: goal.min ?: 1.0
-        val progressPercent = (goal.current / target) * 100
+        val progressPercent = goalBarPercent(goal)
         val cappedProgress = progressPercent.coerceIn(0.0, 100.0).toInt()
         views.setProgressBar(R.id.goal_progress, 100, cappedProgress, false)
 
-        val progressColor = getProgressColor(goal)
+        val progressColor = toneColor(goalTone(goal))
         views.setColorStateList(
             R.id.goal_progress,
             "setProgressTintList",
@@ -169,23 +169,13 @@ class GoalsRemoteViewsFactory(private val context: Context) : RemoteViewsService
         return views
     }
 
-    private fun getProgressColor(goal: WidgetGoalProgress): Int {
-        val min = goal.min
-        val max = goal.max
-        val current = goal.current
-
-        return when {
-            min != null && max != null -> when {
-                current > max -> COLOR_OVER_MAX
-                current >= min -> COLOR_MET
-                else -> COLOR_BELOW_MIN
-            }
-            min != null -> if (current >= min) COLOR_MET else COLOR_BELOW_MIN
-            max != null -> if (current > max) COLOR_OVER_MAX else COLOR_MET
-            // No targets (shouldn't happen)
-            else -> COLOR_MET
+    private fun toneColor(tone: GoalTone): Int =
+        when (tone) {
+            GoalTone.BELOW_MIN -> COLOR_BELOW_MIN
+            GoalTone.MET -> COLOR_MET
+            GoalTone.OVER_MAX -> COLOR_OVER_MAX
+            GoalTone.ON_THE_WAY -> COLOR_ON_THE_WAY
         }
-    }
 
     override fun getLoadingView(): RemoteViews? = null
 

@@ -4,6 +4,7 @@ import type { GoalProgress } from '../state/api'
 
 import { goalFormat, isGoalKeptAtZero } from './goalFormat'
 import { type StreakLine, streakLine } from './goalStreak'
+import { TargetGoalProgress } from './TargetGoalProgress'
 import './GoalProgressBar.css'
 
 interface GoalProgressBarProps {
@@ -59,7 +60,21 @@ const visibleLine = (
   return streakLine(goal, streak, compact ? undefined : best)
 }
 
-export function GoalProgressBar({ goal, showWindow, compact, streak, best }: GoalProgressBarProps) {
+export function GoalProgressBar(props: GoalProgressBarProps) {
+  const { goal, compact, streak, best } = props
+  if (goal.goal_type !== 'trend' || !goal.target) return <BoundsGoalProgress {...props} />
+  const line = visibleLine(goal, streak, best, compact)
+  return (
+    <TargetGoalProgress
+      goal={goal}
+      target={goal.target}
+      compact={compact}
+      streak={line && <GoalStreakText line={line} />}
+    />
+  )
+}
+
+function BoundsGoalProgress({ goal, showWindow, compact, streak, best }: GoalProgressBarProps) {
   const { current, max, min } = goal
 
   const { format, label, losingTomorrow, windowLabel } = goalFormat(goal)

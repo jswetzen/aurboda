@@ -56,3 +56,26 @@
   font-size: 0.75rem;
   text-align: right;
 }
+
+.goal-target-line,
+.goal-target-note,
+.goal-target-disclaimer {
+  margin-top: 0.15rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted-3);
+}
+
+.goal-target-note {
+  padding-left: 0.5rem;
+  border-left: 3px solid var(--neutral-l80);
+}
+
+.goal-target-note.warning,
+.goal-target-note.strong {
+  border-left-color: var(--amber-500);
+}
+
+.goal-target-disclaimer {
+  font-size: 0.75rem;
+  color: var(--color-text-subtle);
+}

@@ -216,3 +216,27 @@ describe('isGoalKeptAtZero', () => {
     expect(isGoalKeptAtZero({ current: 0, min: 1 })).toBe(false)
   })
 })
+
+describe('a target goal', () => {
+  const shared = {
+    display_period: 'daily',
+    goal_type: 'trend',
+    id: ID,
+    pattern: 'weight',
+    source_type: 'metric',
+  } as const
+
+  test("has the metric's display name and one decimal", () => {
+    const goal = { ...shared, half_life_days: 7, target: { value: 78 } }
+    expect(goalLabel(goal)).toBe('Weight')
+    expect(goalValueFormat(goal, 'kg')(82.345)).toBe('82.3 kg')
+    const { format, label } = goalFormat({
+      ...shared,
+      current: 82.345,
+      display_unit: 'kg',
+      target: { notes: [], status: 'projected', value: 78 },
+    })
+    expect(label).toBe('Weight')
+    expect(format(82.345)).toBe('82.3 kg')
+  })
+})

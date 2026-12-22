@@ -3,13 +3,17 @@ import { describe, it } from 'node:test'
 
 import { measureFilterSubject } from './chart-data.ts'
 import {
+  goalBounds,
   type GoalProgress,
   goalStatus,
   goalStreak,
   measureGoalSchema,
   type MeasureGoalProgress,
   type MetricGoalProgress,
+  targetBounds,
   type TrendGoalProgress,
+  trendGoalSchema,
+  type TrendGoalTargetProgress,
 } from './goals.ts'
 
 const id = '00000000-0000-4000-8000-000000002128'
@@ -243,5 +247,86 @@ describe('goalStreak on a muscle-group goal', () => {
       window: '7d',
     })
     assert.deepEqual(goalStreak(progress, 3), { days: 4, needed_today: 2.5, state: 'open' })
+  })
+})
+
+describe('trend goal target', () => {
+  const goal = (target: object | undefined, over: object = {}) => ({
+    aggregation: 'mean',
+    goal_type: 'trend',
+    id,
+    pattern: 'weight',
+    source_type: 'metric',
+    ...(target ? { target } : {}),
+    ...over,
+  })
+  const accepts = (value: unknown) => trendGoalSchema.safeParse(value).success
+
+  it('takes a value alone, with a date, or with a weekly rate', () => {
+    assert.ok(accepts(goal({ value: 78 })))
+    assert.ok(accepts(goal({ date: '2027-04-01', value: 78 })))
+    assert.ok(accepts(goal({ rate_pct_per_week: 0.5, value: 78 })))
+    assert.ok(accepts(goal({ value: 78 }, { aggregation: undefined })))
+  })
+
+  it('refuses a date together with a rate', () => {
+    assert.equal(accepts(goal({ date: '2027-04-01', rate_pct_per_week: 0.5, value: 78 })), false)
+  })
+
+  it('needs a real date after the start date', () => {
+    assert.equal(accepts(goal({ date: '2027-02-30', value: 78 })), false)
+    assert.equal(accepts(goal({ date: '2027-04-01', start_date: '2027-04-01', value: 78 })), false)
+    assert.ok(accepts(goal({ date: '2027-04-02', start_date: '2027-04-01', value: 78 })))
+  })
+
+  it('keeps the rate above 0 and at most 5', () => {
+    assert.equal(accepts(goal({ rate_pct_per_week: 0, value: 78 })), false)
+    assert.equal(accepts(goal({ rate_pct_per_week: 5.1, value: 78 })), false)
+    assert.ok(accepts(goal({ rate_pct_per_week: 5, value: 78 })))
+  })
+
+  it('needs a target or a min or max, never both', () => {
+    assert.equal(accepts(goal(undefined)), false)
+    assert.ok(accepts(goal(undefined, { max: 80 })))
+    assert.equal(accepts(goal({ value: 78 }, { max: 80 })), false)
+    assert.equal(accepts(goal({ value: 78 }, { min: 70 })), false)
+  })
+
+  it('needs a metric averaged with mean', () => {
+    assert.equal(accepts(goal({ value: 78 }, { aggregation: 'sum' })), false)
+    assert.equal(accepts(goal({ value: 78 }, { pattern: 'running', source_type: 'activity_type' })), false)
+  })
+})
+
+describe('target goal bounds and streak', () => {
+  const targetGoal = (current: number, target: Partial<TrendGoalTargetProgress> = {}) =>
+    trend({
+      current,
+      min: undefined,
+      pattern: 'weight',
+      source_type: 'metric',
+      target: { notes: [], start_value: 85, status: 'projected', value: 78, ...target },
+    })
+
+  it('is a maximum on the way down and a minimum on the way up', () => {
+    assert.deepEqual(targetBounds(78, 85), { max: 78 })
+    assert.deepEqual(targetBounds(78, 70), { min: 78 })
+    assert.deepEqual(goalBounds(targetGoal(80)), { max: 78 })
+    assert.deepEqual(goalBounds(targetGoal(80, { start_value: undefined })), { max: 78 })
+    assert.deepEqual(goalBounds(trend({ max: 6 })), { max: 6, min: 4 })
+  })
+
+  it('has no streak before the target is reached, in either direction', () => {
+    assert.equal(goalStreak(targetGoal(80), 0), undefined)
+    assert.equal(goalStreak(targetGoal(80), 3), undefined)
+    assert.equal(goalStreak(targetGoal(72, { start_value: 70 }), 3), undefined)
+  })
+
+  it('counts the finished days once reached', () => {
+    assert.deepEqual(goalStreak(targetGoal(77.9, { status: 'reached' }), 4), { days: 4, state: 'on_target' })
+  })
+
+  it('has no streak without data', () => {
+    assert.equal(goalStreak(targetGoal(0, { status: 'no_data' }), 4), undefined)
   })
 })

@@ -26,10 +26,12 @@ import {
   getDailyAggregates,
   getDailyAggregateValues,
   getHrZoneSecs,
+  getLatestTimeSeriesValue,
   getRawDailySum,
 } from '../db/index.ts'
 import { getCustomMetrics } from './custom-metrics.ts'
 import { dayEndInTz, dayKey, dayStartInTz, shiftDayKey } from './day-keys.ts'
+import { goalTargetProgress, targetLookbackDays } from './goal-target.ts'
 import { measureGoalRound, measureGoalSessions } from './measure-goal-sessions.ts'
 import { getEffectiveGoals, getEffectiveHrZones, getUserTimezone } from './settings.ts'
 import { getTrend } from './trends.ts'
@@ -192,6 +194,10 @@ const computeMeasureGoalProgress = async (
   }
 }
 
+/** The latest height in metres, read only for a weight target goal: only its notes need it. */
+const heightFor = async (user: string, goal: TrendGoal): Promise<number | undefined> =>
+  goal.target && goal.pattern === 'weight' ? getLatestTimeSeriesValue(user, 'height', new Date(0)) : undefined
+
 /**
  * Compute progress for a trend goal (EMA value, or the decaying best of a measure).
  */
@@ -200,20 +206,25 @@ const computeTrendGoalProgress = async (
   goal: TrendGoal,
   customMetrics: CustomMetricDefinition[],
   tz: string,
+  now: Date,
 ): Promise<TrendGoalProgress> => {
-  const trend = await getTrend(user, {
-    aggregation: goal.aggregation,
-    custom_metrics: customMetrics,
-    display_period: goal.display_period,
-    filter_field: goal.filter_field,
-    filter_value: goal.filter_value,
-    half_life_days: goal.half_life_days,
-    lookback_days: 90,
-    measure: goal.measure,
-    pattern: goal.pattern,
-    source_type: goal.source_type,
-    tz,
-  })
+  const today = dayKey(now, tz)
+  const [trend, height] = await Promise.all([
+    getTrend(user, {
+      aggregation: goal.aggregation,
+      custom_metrics: customMetrics,
+      display_period: goal.display_period,
+      filter_field: goal.filter_field,
+      filter_value: goal.filter_value,
+      half_life_days: goal.half_life_days,
+      lookback_days: goal.target ? targetLookbackDays(goal.target, today) : 90,
+      measure: goal.measure,
+      pattern: goal.pattern,
+      source_type: goal.source_type,
+      tz,
+    }),
+    heightFor(user, goal),
+  ])
 
   return {
     current: trend.current_value,
@@ -228,6 +239,17 @@ const computeTrendGoalProgress = async (
     min: goal.min,
     pattern: goal.pattern,
     source_type: goal.source_type,
+    ...(goal.target
+      ? {
+          target: goalTargetProgress({
+            height,
+            history: trend.history,
+            isWeight: goal.pattern === 'weight',
+            target: goal.target,
+            today,
+          }),
+        }
+      : {}),
   }
 }
 
@@ -255,7 +277,7 @@ export const goalsProgressIn = async (
 
   return Promise.all(
     goals.map((goal) => {
-      if (goal.goal_type === 'trend') return computeTrendGoalProgress(user, goal, customMetrics, tz)
+      if (goal.goal_type === 'trend') return computeTrendGoalProgress(user, goal, customMetrics, tz, now)
       if (goal.goal_type === 'measure') return computeMeasureGoalProgress(user, goal, definitions, tz, now)
       return computeMetricGoalProgress(user, goal, tz, now)
     }),
@@ -274,6 +296,28 @@ const widgetStreakFields = (streak: GoalStreak | undefined) =>
       }
     : {}
 
+const widgetTargetFields = (target: TrendGoalProgress['target']) =>
+  target
+    ? {
+        ...(target.projection
+          ? {
+              projected_earliest: target.projection.earliest,
+              ...(target.projection.latest !== undefined
+                ? { projected_latest: target.projection.latest }
+                : {}),
+            }
+          : {}),
+        ...(target.progress !== undefined ? { target_progress: target.progress } : {}),
+        target_reached: target.status === 'reached',
+        target_value: target.value,
+      }
+    : {}
+
+const trendWidgetTitle = (p: TrendGoalProgress): string => {
+  if (p.target) return getMetricDisplayName(p.pattern)
+  return p.measure ? measureGoalTitle(p.measure, p.filter_value, p.pattern) : p.pattern
+}
+
 export const toWidgetProgress = (p: GoalProgress, streak?: GoalStreak): WidgetGoalProgress => {
   if (p.goal_type === 'trend') {
     return {
@@ -282,8 +326,9 @@ export const toWidgetProgress = (p: GoalProgress, streak?: GoalStreak): WidgetGo
       losing_tomorrow: 0,
       max: p.max,
       min: p.min,
-      title: p.measure ? measureGoalTitle(p.measure, p.filter_value, p.pattern) : p.pattern,
+      title: trendWidgetTitle(p),
       unit: p.display_unit,
+      ...widgetTargetFields(p.target),
       ...widgetStreakFields(streak),
     }
   }

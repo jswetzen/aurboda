@@ -37,7 +37,7 @@ export const paths: ZodOpenApiPathsObject = {
   '/goals/progress/widget': {
     get: {
       description:
-        "Progress toward all user goals in a flat shape for home-screen widgets: current value, min/max targets, how much drops off tomorrow, a display title (the metric's display label for metric goals) and unit, and the goal's streak (days, state and, when open, how much more today needs) when it has one. The streak fields are left out when the streak cannot be computed.",
+        "Progress toward all user goals in a flat shape for home-screen widgets: current value, min/max targets, how much drops off tomorrow, a display title (the metric's display label for metric goals) and unit, and the goal's streak (days, state and, when open, how much more today needs) when it has one. The streak fields are left out when the streak cannot be computed. A goal with a target value has target_value, target_progress, target_reached and the projected arrival days instead of min/max.",
       responses: {
         200: {
           content: { 'application/json': { schema: widgetGoalsProgressResponseSchema } },
