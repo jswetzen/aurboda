@@ -135,6 +135,7 @@ export const MCP_TWINS: Readonly<Record<string, readonly string[]>> = {
   get_goal_streaks: ['GET /goals/streaks'],
   get_hrv_activities_correlation: ['GET /correlations/hrv-activities'],
   get_impact_metrics: ['GET /correlations/impact-metrics'],
+  get_implied_intake: ['GET /metrics/implied-intake'],
   get_import_job: ['GET /admin/imports/{id}'],
   get_item_value_identity: ['GET /activity-types/{name}/item-values/identity'],
   get_joined_challenge: ['GET /challenges/participations/{id}'],
