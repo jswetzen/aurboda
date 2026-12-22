@@ -8,7 +8,13 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'preact/hooks'
 
-import { initialMaskedFields, journalFiltersWarning, unmaskedNamesWarning } from '../pages/Chart/updateWidget'
+import {
+  initialMaskedFields,
+  journalFiltersWarning,
+  showsDaily,
+  unmaskedNamesWarning,
+  withDailyForVisitors,
+} from '../pages/Chart/updateWidget'
 import { fetchDashboard, listSharedDashboards, saveDashboard, updateSharedDashboard } from '../state/api'
 import { newSectionId } from '../utils/widget-id'
 import { journalChartTitle } from './widgets/chartTitle'
@@ -55,6 +61,34 @@ export function JournalFiltersNote({
   return warning ? <p class="mask-warning">{warning}</p> : null
 }
 
+/** Asked when a chart with daily averages is saved to a shared board, whose visitors otherwise get only the trend. */
+export function DailyToVisitorsField({
+  shared,
+  widget,
+  checked,
+  onChange,
+}: {
+  shared: boolean
+  widget: DashboardWidget
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  if (!shared || !showsDaily(widget)) return null
+  return (
+    <div class="form-group">
+      <label class="mask-field-checkbox">
+        <input type="checkbox" checked={checked} onChange={() => onChange(!checked)} />
+        Show the daily averages to visitors
+      </label>
+      <p class={checked ? 'mask-warning' : 'mask-hint'}>
+        {checked
+          ? "Visitors of this board will see each measured day's average, not only the trend."
+          : 'Off: this board shows only the trend line.'}
+      </p>
+    </div>
+  )
+}
+
 const chartSourceOf = (config: DashboardWidget['config']) => ('source_type' in config ? config : undefined)
 
 /** The section kind a widget is added to: record and activity cards sit with the metric cards, the rest with the charts. */
@@ -86,6 +120,7 @@ export function AddToDashboardModal({ widget, breakdownFields, onClose }: AddToD
   const [selectedSectionId, setSelectedSectionId] = useState('')
   const [newSectionTitle, setNewSectionTitle] = useState('')
   const [masked, setMasked] = useState<string[]>(() => initialMaskedFields(breakdownFields))
+  const [dailyToVisitors, setDailyToVisitors] = useState(false)
   const [saved, setSaved] = useState(false)
 
   const toggleMasked = (field: string) =>
@@ -129,6 +164,7 @@ export function AddToDashboardModal({ widget, breakdownFields, onClose }: AddToD
 
   const handleTargetChange = (id: string) => {
     setTargetId(id)
+    setDailyToVisitors(false)
     setSelectedSectionId('')
     setNewSectionTitle('')
   }
@@ -136,7 +172,7 @@ export function AddToDashboardModal({ widget, breakdownFields, onClose }: AddToD
   const handleSave = () => {
     if (!targetConfig) return
 
-    const added = widget(title, masked)
+    const added = withDailyForVisitors(widget(title, masked), targetId === 'home' || dailyToVisitors)
 
     let newConfig: DashboardConfig
     if (selectedSectionId === '__new__') {
@@ -246,6 +282,12 @@ export function AddToDashboardModal({ widget, breakdownFields, onClose }: AddToD
               <JournalFiltersNote
                 shared={targetId !== 'home'}
                 source={chartSourceOf(placeholderWidget.config)}
+              />
+              <DailyToVisitorsField
+                shared={targetId !== 'home'}
+                widget={placeholderWidget}
+                checked={dailyToVisitors}
+                onChange={setDailyToVisitors}
               />
             </div>
           )}

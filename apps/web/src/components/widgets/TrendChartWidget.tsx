@@ -90,6 +90,7 @@ export function TrendChartView({ config, data, href }: TrendChartViewProps) {
       ) : (
         <TrendLineChart
           data={single.data}
+          dailyValues={data?.daily_values}
           xDomain={single.xDomain}
           color={CHART_PRIMARY}
           height={150}
@@ -124,6 +125,8 @@ export function TrendChartWidget({ config, origin }: TrendChartWidgetProps) {
     lookback_days = 90,
     breakdown_fields,
     missing_days,
+    outlier_threshold,
+    show_daily = false,
     since,
   } = config
   const params = trendFetchParams(config, widgetLookbackDays(lookback_days, since, new Date()))
@@ -131,7 +134,12 @@ export function TrendChartWidget({ config, origin }: TrendChartWidgetProps) {
   const journalFilters = journalChartFiltersOf(params)
 
   const trendQuery = useQuery({
-    queryFn: () => fetchTrend({ ...params, ...(breakdown_fields?.length ? { breakdown_fields } : {}) }),
+    queryFn: () =>
+      fetchTrend({
+        ...params,
+        ...(breakdown_fields?.length ? { breakdown_fields } : {}),
+        ...(show_daily ? { include_daily: true } : {}),
+      }),
     queryKey: [
       'trend',
       source_type,
@@ -142,6 +150,8 @@ export function TrendChartWidget({ config, origin }: TrendChartWidgetProps) {
       aggregation,
       breakdown_fields,
       missing_days,
+      outlier_threshold,
+      show_daily,
       measure,
       filter_field,
       filter_value,
@@ -157,6 +167,7 @@ export function TrendChartWidget({ config, origin }: TrendChartWidgetProps) {
       trendData
         ? {
             current_value: trendData.current_value,
+            ...(trendData.daily_values ? { daily_values: trendData.daily_values } : {}),
             history: trendData.history,
             ...(trendData.breakdown_series?.length
               ? {
@@ -177,7 +188,9 @@ export function TrendChartWidget({ config, origin }: TrendChartWidgetProps) {
     half_life_days,
     lookback_days,
     missing_days,
+    outlier_threshold,
     pattern,
+    show_daily,
     since,
     source_type,
     activity_type_id: config.tag_definition_id,

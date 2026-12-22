@@ -24,6 +24,8 @@ interface ChartUrlParams extends JournalChartFilters {
   activity_type_id?: string
   breakdown_fields?: string[]
   missing_days?: string
+  outlier_threshold?: number
+  show_daily?: boolean
   measure?: string
   filter_field?: string
   filter_value?: string
@@ -34,7 +36,11 @@ function setModeParams(qs: URLSearchParams, params: ChartUrlParams) {
   if (params.chart_type === 'trend') {
     if (params.display_period) qs.set('display_period', params.display_period)
     if (params.half_life_days) qs.set('half_life_days', String(params.half_life_days))
-    if (params.missing_days && params.source_type === 'metric') qs.set('missing_days', params.missing_days)
+    if (params.source_type === 'metric') {
+      if (params.missing_days) qs.set('missing_days', params.missing_days)
+      if (params.outlier_threshold) qs.set('outlier_threshold', String(params.outlier_threshold))
+      if (params.show_daily !== undefined) qs.set('show_daily', String(params.show_daily))
+    }
   } else if (params.bucket_size) {
     qs.set('bucket_size', params.bucket_size)
   }

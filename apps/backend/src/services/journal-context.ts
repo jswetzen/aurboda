@@ -1,5 +1,6 @@
 import {
   type CustomMetricDefinition,
+  defaultTrendHalfLifeDays,
   getMetricAggregation,
   isContextualHrvMetric,
   isHrZoneMetric,
@@ -120,7 +121,7 @@ export const itemName = (item: JournalContextItem): string => {
     case 'metric':
       return item.source ? `${metricName(item.metric)} (${item.source})` : metricName(item.metric)
     case 'trend':
-      return `Trend: ${item.pattern} (${item.half_life_days ?? 15} d half-life, ${item.display_period ?? 'monthly'})`
+      return `Trend: ${item.pattern} (${item.half_life_days ?? defaultTrendHalfLifeDays(item)} d half-life, ${item.display_period ?? 'monthly'})`
     case 'days_since':
       return `${unitWords[item.unit]} since ${item.source_type === 'date' ? item.date : item.pattern}`
     case 'moon':
