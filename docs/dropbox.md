@@ -79,3 +79,6 @@ The Wahoo app uploads each finished workout as a FIT file to Dropbox: in the app
 **Settings → Connected apps → Dropbox** and sign in. Files land in `/Apps/WahooFitness`, the folder Aurboda
 watches by default. Workouts that never reached Dropbox can be brought in with the
 [activity files import](./data-import.md#activity-files).
+
+To give Aurboda access to your Wahoo workouts only, rather than to your whole Dropbox, connect
+[Wahoo](./wahoo.md) directly instead.

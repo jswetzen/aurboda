@@ -120,6 +120,9 @@ export interface ServerSettings {
   grace_days: number
   dropbox_app_key: string
   dropbox_app_secret: string
+  wahoo_client_id: string
+  wahoo_client_secret: string
+  wahoo_webhook_token: string
   gravl_client_id: string
   gravl_client_secret: string
   lastfm_api_key: string
@@ -270,6 +273,12 @@ export interface CentralDb
   upsertWithingsUserMapping: (withingsUserId: string, username: string) => Promise<void>
   getUsernameByWithingsUserId: (withingsUserId: string) => Promise<string | null>
   deleteWithingsUserMappingByUsername: (username: string) => Promise<boolean>
+  /** Map a Wahoo user id to an Aurboda user, dropping any other mapping of that user. */
+  upsertWahooUserMapping: (wahooUserId: string, username: string) => Promise<void>
+  getUsernameByWahooUserId: (wahooUserId: string) => Promise<string | null>
+  getWahooUserIdByUsername: (username: string) => Promise<string | null>
+  deleteWahooUserMapping: (wahooUserId: string) => Promise<boolean>
+  deleteWahooUserMappingByUsername: (username: string) => Promise<boolean>
   createOAuthClient: (client: Omit<OAuthClient, 'created_at'>) => Promise<void>
   getOAuthClient: (clientId: string) => Promise<OAuthClient | null>
   saveAuthorizationCode: (code: Omit<OAuthAuthorizationCode, 'used'>) => Promise<void>
@@ -393,6 +402,15 @@ const CREATE_GARMIN_USER_MAPPINGS_TABLE = `
 const CREATE_WITHINGS_USER_MAPPINGS_TABLE = `
   CREATE TABLE IF NOT EXISTS withings_user_mappings (
     withings_user_id VARCHAR(255) PRIMARY KEY,
+    username VARCHAR(255) NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+  )
+`
+
+const CREATE_WAHOO_USER_MAPPINGS_TABLE = `
+  CREATE TABLE IF NOT EXISTS wahoo_user_mappings (
+    wahoo_user_id VARCHAR(255) PRIMARY KEY,
     username VARCHAR(255) NOT NULL UNIQUE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
@@ -562,6 +580,7 @@ export const createCentralDb = (deps: CentralDbDeps): CentralDb => {
       await client.query(CREATE_STRAVA_ATHLETE_MAPPINGS_TABLE)
       await client.query(CREATE_GARMIN_USER_MAPPINGS_TABLE)
       await client.query(CREATE_WITHINGS_USER_MAPPINGS_TABLE)
+      await client.query(CREATE_WAHOO_USER_MAPPINGS_TABLE)
       await client.query(CREATE_OAUTH_CLIENTS_TABLE)
       await client.query(CREATE_OAUTH_AUTHORIZATION_CODES_TABLE)
       await client.query(CREATE_OAUTH_TOKENS_TABLE)
@@ -844,6 +863,52 @@ export const createCentralDb = (deps: CentralDbDeps): CentralDb => {
     deleteWithingsUserMappingByUsername: async (username: string): Promise<boolean> => {
       const client = await getClient()
       const result = await client.query('DELETE FROM withings_user_mappings WHERE username = $1', [username])
+      return (result.rowCount ?? 0) > 0
+    },
+
+    upsertWahooUserMapping: async (wahooUserId: string, username: string): Promise<void> =>
+      deps.withTransaction(async (tx) => {
+        await tx.query('DELETE FROM wahoo_user_mappings WHERE username = $1 AND wahoo_user_id <> $2', [
+          username,
+          wahooUserId,
+        ])
+        await tx.query(
+          `INSERT INTO wahoo_user_mappings (wahoo_user_id, username, updated_at)
+           VALUES ($1, $2, NOW())
+           ON CONFLICT (wahoo_user_id) DO UPDATE SET username = $2, updated_at = NOW()`,
+          [wahooUserId, username],
+        )
+      }),
+
+    getUsernameByWahooUserId: async (wahooUserId: string): Promise<string | null> => {
+      const client = await getClient()
+      const result = await client.query<{ username: string }>(
+        'SELECT username FROM wahoo_user_mappings WHERE wahoo_user_id = $1',
+        [wahooUserId],
+      )
+      return result.rows[0]?.username ?? null
+    },
+
+    getWahooUserIdByUsername: async (username: string): Promise<string | null> => {
+      const client = await getClient()
+      const result = await client.query<{ wahoo_user_id: string }>(
+        'SELECT wahoo_user_id FROM wahoo_user_mappings WHERE username = $1',
+        [username],
+      )
+      return result.rows[0]?.wahoo_user_id ?? null
+    },
+
+    deleteWahooUserMapping: async (wahooUserId: string): Promise<boolean> => {
+      const client = await getClient()
+      const result = await client.query('DELETE FROM wahoo_user_mappings WHERE wahoo_user_id = $1', [
+        wahooUserId,
+      ])
+      return (result.rowCount ?? 0) > 0
+    },
+
+    deleteWahooUserMappingByUsername: async (username: string): Promise<boolean> => {
+      const client = await getClient()
+      const result = await client.query('DELETE FROM wahoo_user_mappings WHERE username = $1', [username])
       return (result.rowCount ?? 0) > 0
     },
 

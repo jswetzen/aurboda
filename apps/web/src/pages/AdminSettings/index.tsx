@@ -372,6 +372,126 @@ function WithingsApiSection() {
 }
 
 // eslint-disable-next-line complexity -- simple form with save/clear handlers
+function WahooApiSection() {
+  const queryClient = useQueryClient()
+  const { data: settings } = useQuery({
+    queryFn: fetchAdminSettings,
+    queryKey: ['adminSettings'],
+  })
+
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>({ status: 'idle' })
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [webhookToken, setWebhookToken] = useState('')
+
+  const idSet = settings?.wahoo_client_id_set ?? false
+  const secretSet = settings?.wahoo_client_secret_set ?? false
+  const tokenSet = settings?.wahoo_webhook_token_set ?? false
+  const redirectUri = settings?.wahoo_redirect_uri
+  const webhookUrl = settings?.wahoo_webhook_url
+
+  const saveWahoo = useCallback(
+    async (params: {
+      wahoo_client_id?: string | null
+      wahoo_client_secret?: string | null
+      wahoo_webhook_token?: string | null
+    }) => {
+      setSaveStatus({ status: 'saving' })
+      try {
+        const result = await updateAdminSettings(params)
+        queryClient.setQueryData(['adminSettings'], result)
+        setClientId('')
+        setClientSecret('')
+        setWebhookToken('')
+        setSaveStatus({ status: 'saved', time: new Date() })
+      } catch (err) {
+        setSaveStatus({ error: getErrorMessage(err), status: 'error' })
+      }
+    },
+    [queryClient],
+  )
+
+  const handleSave = useCallback(() => {
+    if (!clientId && !clientSecret && !webhookToken) return
+    saveWahoo({
+      ...(clientId ? { wahoo_client_id: clientId } : {}),
+      ...(clientSecret ? { wahoo_client_secret: clientSecret } : {}),
+      ...(webhookToken ? { wahoo_webhook_token: webhookToken } : {}),
+    })
+  }, [clientId, clientSecret, webhookToken, saveWahoo])
+
+  const handleClear = useCallback(
+    () => saveWahoo({ wahoo_client_id: null, wahoo_client_secret: null, wahoo_webhook_token: null }),
+    [saveWahoo],
+  )
+
+  return (
+    <div class="form-field">
+      <div class="section-header-row">
+        <label>Wahoo API</label>
+        <SaveStatusIndicator state={saveStatus} />
+      </div>
+      {(idSet || secretSet) && (
+        <p class={`connected-status${idSet && secretSet ? '' : ' warning'}`}>
+          {idSet && secretSet ? 'Configured' : 'Partially configured'}
+        </p>
+      )}
+      <div class="api-key-input-row">
+        <input
+          type="text"
+          value={clientId}
+          onInput={(e) => setClientId((e.target as HTMLInputElement).value)}
+          placeholder={idSet ? 'Enter new client ID to update' : 'Client ID'}
+        />
+      </div>
+      <div class="api-key-input-row">
+        <input
+          type="password"
+          value={clientSecret}
+          onInput={(e) => setClientSecret((e.target as HTMLInputElement).value)}
+          placeholder={secretSet ? 'Enter new client secret to update' : 'Client secret'}
+        />
+      </div>
+      <div class="api-key-input-row">
+        <input
+          type="password"
+          value={webhookToken}
+          onInput={(e) => setWebhookToken((e.target as HTMLInputElement).value)}
+          placeholder={tokenSet ? 'Enter new webhook token to update' : 'Webhook token'}
+        />
+        {(idSet || secretSet || tokenSet) && (
+          <button type="button" class="clear-button" onClick={handleClear}>
+            Clear
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        class="generate-button"
+        onClick={handleSave}
+        disabled={!clientId && !clientSecret && !webhookToken}
+      >
+        Save Wahoo Credentials
+      </button>
+      <p class="field-description">
+        Lets users import their Wahoo workouts. Create an app in the{' '}
+        <a href="https://developers.wahooligan.com/" target="_blank" rel="noopener noreferrer">
+          Wahoo developer portal
+        </a>{' '}
+        with the <code>user_read</code>, <code>workouts_read</code> and <code>offline_data</code> scopes, and
+        register the redirect URI <code>{redirectUri ?? '…'}</code>. A sandbox app allows only a few calls an
+        hour across all users, so a long history fills in over several syncs.
+      </p>
+      <p class="field-description">
+        For new workouts to arrive right away, enter the webhook URL <code>{webhookUrl ?? '…'}</code> in the
+        Wahoo app settings with a webhook token of your choosing, and save the same token here. Without a
+        token here, webhook events are refused and workouts arrive with the scheduled sync.
+      </p>
+    </div>
+  )
+}
+
+// eslint-disable-next-line complexity -- simple form with save/clear handlers
 function GarminApiSection() {
   const queryClient = useQueryClient()
   const { data: settings } = useQuery({
@@ -845,6 +965,8 @@ function IntegrationsSection() {
       <DropboxApiSection />
 
       <WithingsApiSection />
+
+      <WahooApiSection />
 
       <GarminApiSection />
 

@@ -1,17 +1,11 @@
 import { describe, expect, test, vi } from 'vitest'
 
 import type { SyncState } from '../../db/index.ts'
-import type { ArchiveImportDeps } from '../../services/archive-imports/index.ts'
+import type { ServerSideActivityFileImports } from '../../services/archive-imports/server-side.ts'
 import type { DropboxEntry, DropboxListPage } from './client.ts'
 
 import { MAX_ACTIVITY_FILE_BYTES } from '../../services/activity-files/parse.ts'
-import {
-  archiveImportsForDropbox,
-  type DropboxImports,
-  type DropboxSyncDeps,
-  importableFiles,
-  syncDropboxFolder,
-} from './sync.ts'
+import { type DropboxSyncDeps, importableFiles, syncDropboxFolder } from './sync.ts'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
 
@@ -39,12 +33,15 @@ const setup = ({
   list = async (): Promise<DropboxListPage> => page([], 'c1'),
   pages = [] as (DropboxListPage | Error)[],
   download = async (_token: string, path: string) => new TextEncoder().encode(path),
-  importFile = (async () => ({ ok: true, outcome: 'imported' })) as DropboxImports['importFile'],
+  importFile = (async () => ({
+    ok: true,
+    outcome: 'imported',
+  })) as ServerSideActivityFileImports['importFile'],
 } = {}) => {
   const order: string[] = []
   const states: SyncState[] = []
   const continued = [...pages]
-  const imports: DropboxImports = {
+  const imports: ServerSideActivityFileImports = {
     complete: vi.fn(async () => {
       order.push('complete')
     }),
@@ -248,83 +245,5 @@ describe('syncDropboxFolder', () => {
       files_imported: 0,
       status: 'success',
     })
-  })
-})
-
-describe('archiveImportsForDropbox', () => {
-  const RUN_ID = '2b0a3f5e-8c4d-4e1a-9b6f-0a1b2c3d4e5f'
-  const run = {
-    counts: {},
-    created_at: NOW,
-    id: RUN_ID,
-    source: 'activity_files',
-    status: 'open',
-    updated_at: NOW,
-  }
-
-  const deps = (overrides: Partial<ArchiveImportDeps['db']> = {}) =>
-    ({
-      db: {
-        createRun: vi.fn(async () => run),
-        getRun: vi.fn(async () => run),
-        setItemOutcomes: vi.fn(async () => {}),
-        ...overrides,
-      },
-      inFlight: {
-        join: vi.fn(async (_key: string, work: () => Promise<unknown>) => ({
-          done: true,
-          value: await work(),
-        })),
-      },
-    }) as unknown as ArchiveImportDeps
-
-  test('start opens an activity_files run', async () => {
-    const d = deps()
-    expect(await archiveImportsForDropbox(d).start('alice')).toBe(RUN_ID)
-    expect(d.db.createRun).toHaveBeenCalledWith('alice', 'activity_files')
-  })
-
-  test('recordFailed stores a failed item', async () => {
-    const d = deps()
-    await archiveImportsForDropbox(d).recordFailed('alice', RUN_ID, 'dropbox:id:a', 'boom')
-    expect(d.db.setItemOutcomes).toHaveBeenCalledWith('alice', RUN_ID, [
-      { key: 'dropbox:id:a', message: 'boom', outcome: 'failed' },
-    ])
-  })
-
-  test('importFile answers a closed run as runClosed', async () => {
-    const d = deps({ getRun: vi.fn(async () => ({ ...run, status: 'abandoned' })) } as never)
-    const result = await archiveImportsForDropbox(d).importFile(
-      'alice',
-      RUN_ID,
-      '/a.fit',
-      new Uint8Array([1]),
-    )
-    expect(result).toEqual({
-      error: 'This import is no longer open; start a new one',
-      ok: false,
-      runClosed: true,
-    })
-  })
-
-  test('importFile waits out a file still importing', async () => {
-    const d = deps()
-    const join = vi
-      .fn()
-      .mockResolvedValueOnce({ done: false })
-      .mockResolvedValueOnce({
-        done: true,
-        value: { ok: true, value: { message: 'x', outcome: 'imported' } },
-      })
-    ;(d as unknown as { inFlight: { join: typeof join } }).inFlight.join = join
-    const pause = vi.fn(async () => {})
-    const result = await archiveImportsForDropbox(d, pause).importFile(
-      'alice',
-      RUN_ID,
-      '/a.fit',
-      new Uint8Array([1]),
-    )
-    expect(result).toEqual({ ok: true, outcome: 'imported' })
-    expect(pause).toHaveBeenCalledWith(5000)
   })
 })

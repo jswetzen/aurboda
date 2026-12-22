@@ -10,6 +10,7 @@ import type { WithingsClient } from '../integrations/withings/client.ts'
 import type { ActivityNotifier } from './deduction-queue.ts'
 import type { DropboxService } from './dropbox.ts'
 import type { SyncProvider } from './queries/index.ts'
+import type { WahooService } from './wahoo.ts'
 
 import { getAllSyncStates, getOAuthToken, getSyncState } from '../db/index.ts'
 import { DROPBOX_DATA_TYPE } from '../integrations/dropbox/sync.ts'
@@ -51,6 +52,7 @@ import {
   needsSync as rescueTimeNeedsSync,
   syncRescueTimeData,
 } from '../integrations/rescuetime/sync.ts'
+import { WAHOO_DATA_TYPE } from '../integrations/wahoo/sync.ts'
 import {
   isRateLimited as isWithingsRateLimited,
   syncWithingsHistoryStep,
@@ -82,6 +84,7 @@ export type SchedulableProvider =
   | 'lastfm'
   | 'oura'
   | 'rescuetime'
+  | 'wahoo'
   | 'weather'
   | 'withings'
 
@@ -129,6 +132,8 @@ export interface SyncProviderConfig {
   syncHomeAssistant?: (user: string) => Promise<HomeAssistantSyncResult>
   /** Dropbox folder import (optional - if not provided, it is disabled). Its pass fires deduction itself. */
   dropbox?: Pick<DropboxService, 'isConnected' | 'syncNow'>
+  /** Wahoo workout import (optional - if not provided, it is disabled). Its pass fires deduction itself. */
+  wahoo?: Pick<WahooService, 'isConnected' | 'syncNow'>
   /** Weather pull from Open-Meteo (optional - if not provided, it is disabled). */
   syncWeather?: (user: string) => Promise<WeatherSyncResult>
   /**
@@ -232,6 +237,23 @@ export function createSyncProvider(config: SyncProviderConfig): SyncProvider {
         await config.dropbox.syncNow(user)
       } catch (error) {
         auditError(user, 'sync', 'Failed to auto-sync Dropbox', { error: String(error) })
+      }
+    }),
+
+    syncWahooIfNeeded: debounced('syncWahooIfNeeded', async (user: string): Promise<void> => {
+      if (!config.wahoo) return
+
+      try {
+        if (!(await config.wahoo.isConnected(user))) return
+        const settings = await getSettings(user)
+        const syncState = await getSyncState(user, 'wahoo', WAHOO_DATA_TYPE)
+        const thresholdTime = subMinutes(new Date(), thresholdFor(settings.sync_intervals, 'wahoo'))
+        if (syncState?.last_sync_time && isBefore(thresholdTime, syncState.last_sync_time)) return
+
+        auditInfo(user, 'sync', 'Auto-syncing Wahoo workouts')
+        await config.wahoo.syncNow(user)
+      } catch (error) {
+        auditError(user, 'sync', 'Failed to auto-sync Wahoo', { error: String(error) })
       }
     }),
 

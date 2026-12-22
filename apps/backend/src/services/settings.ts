@@ -333,6 +333,9 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     withingsToken,
     withingsClientId,
     withingsClientSecret,
+    wahooToken,
+    wahooClientId,
+    wahooClientSecret,
   ] = await Promise.all([
     getSettings(user),
     getOAuthToken(user, 'oura'),
@@ -360,6 +363,9 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     getOAuthToken(user, 'withings'),
     centralDb.getServerSetting('withings_client_id'),
     centralDb.getServerSetting('withings_client_secret'),
+    getOAuthToken(user, 'wahoo'),
+    centralDb.getServerSetting('wahoo_client_id'),
+    centralDb.getServerSetting('wahoo_client_secret'),
   ])
   const { zones, source } = hrZonesFromSettings(settings)
   // Mirrors the client's credential order: an OAuth grant wins over a pasted token.
@@ -404,10 +410,12 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     oura_configured: !!ouraClientId && !!ouraClientSecret,
     oura_connected: ouraToken !== null,
     strava_configured: !!stravaClientId && !!stravaClientSecret,
-    strava_connected: stravaToken !== null && stravaToken.access_token !== '',
+    strava_connected: hasAccessToken(stravaToken),
     success: true,
     withings_configured: bothSet(withingsClientId, withingsClientSecret),
     withings_connected: hasAccessToken(withingsToken),
+    wahoo_configured: bothSet(wahooClientId, wahooClientSecret),
+    wahoo_connected: hasAccessToken(wahooToken),
   }
 }
 
@@ -465,6 +473,8 @@ const buildErrorSettingsResponse = async (errorMessage: string): Promise<Setting
     withings_connected: false,
     strava_connected: false,
     success: false,
+    wahoo_configured: false,
+    wahoo_connected: false,
   }
 }
 
