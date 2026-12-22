@@ -25,12 +25,18 @@ const flag = (start: string, end: string): FlaggedWindow => ({
   start: new Date(start),
 })
 
-const estimate = (overrides: Partial<IntakeInputs & IntakeWindow> = {}) =>
+/** Unless given, with a first total of today, which shows that the days before it are final. */
+const estimate = ({
+  calories = burned(offsets(28)),
+  synced = true,
+  today = TODAY,
+  ...overrides
+}: Partial<IntakeInputs & IntakeWindow> & { synced?: boolean } = {}) =>
   estimateIntake({
-    calories: burned(offsets(28)),
+    calories: synced ? new Map([[today, 100], ...calories]) : calories,
     end: END,
     flagged: [],
-    today: TODAY,
+    today,
     tz: 'UTC',
     weights: weighIns(offsets(28), () => 80),
     window_days: 28,
@@ -130,6 +136,17 @@ describe('what counts', () => {
       n_calorie_days: 27,
       n_weigh_ins: 28,
     })
+  })
+
+  test('the latest day with a total is left out until a later day has one', () => {
+    const partial = burned(offsets(28), (day) => (day === 27 ? 300 : 2500))
+    expect(estimate({ calories: partial, synced: false })).toMatchObject({
+      excluded_days: 1,
+      expenditure: 2500,
+      n_calorie_days: 27,
+    })
+    const later = estimate({ calories: burned(offsets(29)), synced: false, today: '2026-07-20' })
+    expect(later).toMatchObject({ excluded_days: 0, n_calorie_days: 28 })
   })
 
   test('days without a calorie total are left out, not counted as zero', () => {

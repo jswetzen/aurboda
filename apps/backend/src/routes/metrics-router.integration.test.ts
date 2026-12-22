@@ -248,7 +248,7 @@ describe('GET /metrics/implied-intake', () => {
   const seed = async (user: string) =>
     insertTimeSeries(
       user,
-      days.flatMap((day, i) => [
+      [...days, '2026-06-15'].flatMap((day, i) => [
         { metric: 'weight', source: 'manual', time: new Date(`${day}T06:00:00Z`), value: 80 - 0.05 * i },
         { metric: 'calories_total', source: 'garmin', time: new Date(`${day}T00:00:00Z`), value: 2500 },
         { metric: 'calories_total', source: 'aurboda', time: new Date(`${day}T00:00:00Z`), value: 3000 },

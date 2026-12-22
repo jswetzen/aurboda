@@ -14,7 +14,7 @@ import { flaggedDays, inFlaggedWindow } from '../flagged-windows.ts'
 export type Sample = [Date, number]
 
 export interface IntakeInputs {
-  /** kcal burned per local day (`YYYY-MM-DD`) */
+  /** kcal burned per local day (`YYYY-MM-DD`), past the window too: the latest day may still be partial and is left out */
   calories: ReadonlyMap<string, number>
   flagged: FlaggedWindow[]
   /** The user's current local day, whose calories are still partial */
@@ -78,10 +78,14 @@ export const intakeDays = ({ calories, flagged, today, tz, weights }: IntakeInpu
     byDay.getOrInsertComputed(dayKey(time, tz), () => []).push(kg)
   }
   const skipped = flaggedDays(flagged, tz)
+  const latest = [...calories].reduce((max, [key]) => (key > max ? key : max), '')
   return {
     calories: new Map(
       [...calories]
-        .filter(([key, kcal]) => key < today && kcal > 0 && Number.isFinite(kcal) && !skipped.has(key))
+        .filter(
+          ([key, kcal]) =>
+            key < today && key < latest && kcal > 0 && Number.isFinite(kcal) && !skipped.has(key),
+        )
         .map(([key, kcal]) => [dayNumber(key), kcal]),
     ),
     today: dayNumber(today),

@@ -11,6 +11,8 @@ export interface ImpliedIntakeStampInputs {
    * minutes. `today` makes the metric recalculate once a day, which picks up a change to older calories.
    */
   calories: SampleRangeAggregate | null
+  /** Today's first calories make yesterday's total final, which nothing in `calories` shows. */
+  calories_today: boolean
   energy_source: EnergySource
   flagged: readonly Pick<FlaggedWindow, 'end' | 'start'>[]
   timezone: string
@@ -26,6 +28,7 @@ export const impliedIntakeStamp = (inputs: ImpliedIntakeStampInputs): string =>
     inputs.today,
     inputs.energy_source,
     [inputs.weight.count, inputs.weight.deleted, inputs.weight.changed_at],
+    inputs.calories_today,
     inputs.calories && [inputs.calories.count, inputs.calories.changed_at],
     inputs.flagged.map((w) => `${w.start.toISOString()}/${w.end.toISOString()}`).toSorted(),
   ])

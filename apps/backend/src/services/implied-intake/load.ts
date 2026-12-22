@@ -16,6 +16,9 @@ export type ImpliedIntakeOutcome =
   | { data: ImpliedIntakeResult; success: true }
   | { error: string; success: false }
 
+/** Days after the window searched for a later calorie total, which shows that the window's last one is final. */
+const LATER_TOTAL_DAYS = 7
+
 const roundOrNull = (n: number | null, decimals = 0): number | null =>
   n === null ? null : Number(n.toFixed(decimals))
 
@@ -23,12 +26,13 @@ const exclusionOf = (
   flagged: FlaggedWindow[],
   weights: Sample[],
   calories: Map<string, number>,
-  today: string,
-  tz: string,
+  { end, today, tz }: { end: string; today: string; tz: string },
 ) => {
   const days = flaggedDays(flagged, tz)
   return flaggedExclusion(flagged, {
-    excluded_days: [...calories].filter(([key, kcal]) => kcal > 0 && key < today && days.has(key)).length,
+    excluded_days: [...calories].filter(
+      ([key, kcal]) => kcal > 0 && key <= end && key < today && days.has(key),
+    ).length,
     excluded_points: withoutFlagged(weights, ([time]) => time.getTime(), flagged).excluded,
   })
 }
@@ -48,9 +52,10 @@ export const getImpliedIntake = async (
   const windowStart = shiftDayKey(end, 1 - windowDays)
   const from = dayStartInTz(windowStart, tz)
   const to = end === today ? now : dayEndInTz(end, tz)
+  const caloriesTo = dayEndInTz(shiftDayKey(end, LATER_TOTAL_DAYS), tz)
   const [weights, calories, flagged] = await Promise.all([
     deps.getTimeSeries(user, 'weight', from, to),
-    deps.getDailyCalories(user, from, to, tz),
+    deps.getDailyCalories(user, from, caloriesTo < now ? caloriesTo : now, tz),
     includeFlagged ? [] : deps.getFlaggedWindows(user, from, to),
   ])
   const { interval, weight_slope_kg_per_day, ...estimate } = estimateIntake({
@@ -73,7 +78,7 @@ export const getImpliedIntake = async (
       weight_slope_kg_per_week: roundOrNull(weight_slope_kg_per_day && weight_slope_kg_per_day * 7, 3),
       window_days: windowDays,
       window_start: windowStart,
-      ...exclusionOf(flagged, weights, calories, today, tz),
+      ...exclusionOf(flagged, weights, calories, { end, today, tz }),
     },
     success: true,
   }

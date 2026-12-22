@@ -24,7 +24,9 @@ Both terms come from a window of local days (in your time zone), 28 by default a
   averaged to one value, since the same reading often arrives from several sources. Losing weight
   makes the slope negative, so the estimate falls below what you burn.
 - **Calories burned.** The mean of the daily `calories_total` over the window's complete days that
-  have one. Today is left out, being partial, while today's weigh-in counts. The totals are those of
+  have one. Today is left out, being partial, while today's weigh-in counts. So is the latest day with a
+  total until a later day has one, since a watch or phone last synced during that day has sent only part of
+  it. The totals are those of
   your [`energy_source`](calories.md#calories-from-a-provider); a day without a total is left out,
   never filled in from another source or its neighbours.
 
@@ -95,7 +97,7 @@ like any other, so a chart of the metric does not tell the two apart; ask the en
 
 Every five minutes Aurboda checks each user (pg-boss queue `strength-score-sweep`, the sweep that also
 keeps the [strength score](strength-score.md#stored-as-daily-metrics) current) and recalculates the
-series when one of these changed: the weigh-ins, the calories of the last 60 complete days, the flagged
+series when one of these changed: the weigh-ins, the calories of the last 60 complete days, the arrival of today's first calories, the flagged
 periods, the energy source, the time zone, or the date. A change to calories older than 60 days is
 therefore picked up by the first run of the next day. Without any weigh-in nothing is stored.
 

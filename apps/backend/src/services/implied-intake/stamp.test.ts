@@ -8,6 +8,7 @@ const second = window('2026-06-01T00:00:00Z', '2026-06-03T00:00:00Z')
 
 const base: ImpliedIntakeStampInputs = {
   calories: { changed_at: '2026-06-01 06:00:00.123456+00', count: 1440 },
+  calories_today: false,
   energy_source: 'aurboda',
   flagged: [first, second],
   timezone: 'UTC',
@@ -24,6 +25,7 @@ test('changes with every input', () => {
     { calories: { changed_at: '2026-06-01 06:00:00.123456+00', count: 1441 } },
     { calories: { changed_at: '2026-06-01 06:00:00.123457+00', count: 1440 } },
     { calories: null },
+    { calories_today: true },
     { energy_source: 'garmin' },
     { flagged: [first] },
     { flagged: [first, window('2026-06-01T00:00:00Z', '2026-06-04T00:00:00Z')] },

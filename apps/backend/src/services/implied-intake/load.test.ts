@@ -50,14 +50,14 @@ describe('getImpliedIntake', () => {
     expect(deps.getTimeSeries).toHaveBeenCalledWith('alice', 'weight', new Date('2026-06-01T00:00:00Z'), now)
   })
 
-  test('answers an earlier day over its own window', async () => {
+  test('answers an earlier day over its own window, reading later calories to see that its last day is final', async () => {
     const deps = fakeDeps()
     const result = await getImpliedIntake('alice', { date: '2026-06-20', window_days: 14 }, deps, now)
     expect(result).toMatchObject({ data: { n_calorie_days: 14, window_start: '2026-06-07' }, success: true })
     expect(deps.getDailyCalories).toHaveBeenCalledWith(
       'alice',
       new Date('2026-06-07T00:00:00Z'),
-      new Date('2026-06-20T23:59:59.999Z'),
+      new Date('2026-06-27T23:59:59.999Z'),
       'UTC',
     )
   })

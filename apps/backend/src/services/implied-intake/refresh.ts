@@ -11,7 +11,7 @@ import type { Sample } from './estimate.ts'
 
 import { dayKey, dayStartInTz, shiftDayKey } from '../day-keys.ts'
 import { impliedIntakePoints } from './series.ts'
-import { impliedIntakeStamp } from './stamp.ts'
+import { impliedIntakeStamp, type ImpliedIntakeStampInputs } from './stamp.ts'
 
 export const IMPLIED_INTAKE_STATE_NAME = 'implied_intake'
 
@@ -55,14 +55,22 @@ const recentCalories = async (
   deps: ImpliedIntakeMetricsDeps,
   today: string,
   tz: string,
-): Promise<SampleRangeAggregate> =>
-  deps.getSampleRangeAggregate(
-    user,
-    'calories_total',
-    await deps.energySourcesFor(user, ['calories_total']),
-    dayStartInTz(shiftDayKey(today, -STAMP_CALORIE_DAYS), tz),
-    dayStartInTz(today, tz),
-  )
+  now: Date,
+): Promise<Pick<ImpliedIntakeStampInputs, 'calories' | 'calories_today'>> => {
+  const sources = await deps.energySourcesFor(user, ['calories_total'])
+  const todayStart = dayStartInTz(today, tz)
+  const [calories, sinceMidnight] = await Promise.all([
+    deps.getSampleRangeAggregate(
+      user,
+      'calories_total',
+      sources,
+      dayStartInTz(shiftDayKey(today, -STAMP_CALORIE_DAYS), tz),
+      todayStart,
+    ),
+    deps.getSampleRangeAggregate(user, 'calories_total', sources, todayStart, now),
+  ])
+  return { calories, calories_today: sinceMidnight.count > 0 }
+}
 
 const loadPoints = async (
   user: string,
@@ -99,7 +107,9 @@ export const refreshImpliedIntakeMetric = async (
   const weight = aggregates.weight ?? { changed_at: null, count: 0, deleted: 0 }
   const today = dayKey(now, timezone)
   const stamp = impliedIntakeStamp({
-    calories: weight.count === 0 ? null : await recentCalories(user, deps, today, timezone),
+    ...(weight.count === 0
+      ? { calories: null, calories_today: false }
+      : await recentCalories(user, deps, today, timezone, now)),
     energy_source: settings?.energy_source ?? 'aurboda',
     flagged,
     timezone,

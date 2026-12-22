@@ -75,7 +75,7 @@ describe('refreshImpliedIntakeMetric', () => {
     expect(calls.reconciled).toHaveLength(1)
   })
 
-  test("checks the calories of the last 60 complete days of the user's energy sources", async () => {
+  test("checks the calories of the last 60 complete days, and of today, of the user's energy sources", async () => {
     const { calls, deps } = fakeDeps()
     await refreshImpliedIntakeMetric('alice', deps, now)
     expect(calls.aggregates).toEqual([
@@ -84,6 +84,7 @@ describe('refreshImpliedIntakeMetric', () => {
         sources: ['garmin'],
         start: new Date('2026-04-10T22:00:00Z'),
       },
+      { end: now, sources: ['garmin'], start: new Date('2026-06-09T22:00:00Z') },
     ])
   })
 
@@ -109,6 +110,20 @@ describe('refreshImpliedIntakeMetric', () => {
     ]
     await refreshImpliedIntakeMetric('alice', deps, new Date('2026-06-11T18:00:00Z'))
     expect(new Set(calls.stamps.map((s) => s.stamp)).size).toBe(4)
+  })
+
+  test("recalculates when today's first calories arrive, and not for the ones after", async () => {
+    let today = 0
+    const { calls, deps } = fakeDeps({
+      getSampleRangeAggregate: async (_user, _metric, _sources, _start, end) =>
+        end === now ? { changed_at: String(today), count: today } : { changed_at: 'a', count: 10 },
+    })
+    await refreshImpliedIntakeMetric('alice', deps, now)
+    today = 1
+    expect(await refreshImpliedIntakeMetric('alice', deps, now)).toMatchObject({ skipped: false })
+    today = 2
+    expect(await refreshImpliedIntakeMetric('alice', deps, now)).toEqual({ skipped: true })
+    expect(calls.stamps).toHaveLength(2)
   })
 
   test('without a weigh-in it stores nothing and never reads the calories', async () => {
