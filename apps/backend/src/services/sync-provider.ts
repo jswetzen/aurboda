@@ -6,6 +6,7 @@ import type { SyncIntervals, SyncState } from '../db/types.ts'
 import type { GarminClient } from '../integrations/garmin/source.ts'
 import type { GravlClient } from '../integrations/gravl/client.ts'
 import type { ouraClient } from '../integrations/oura/client.ts'
+import type { WithingsClient } from '../integrations/withings/client.ts'
 import type { ActivityNotifier } from './deduction-queue.ts'
 import type { DropboxService } from './dropbox.ts'
 import type { SyncProvider } from './queries/index.ts'
@@ -50,6 +51,14 @@ import {
   needsSync as rescueTimeNeedsSync,
   syncRescueTimeData,
 } from '../integrations/rescuetime/sync.ts'
+import {
+  isRateLimited as isWithingsRateLimited,
+  syncWithingsHistoryStep,
+  syncWithingsMeasurements,
+  WITHINGS_DATA_TYPE,
+  WITHINGS_DEFAULT_INTERVAL_MINUTES,
+  WITHINGS_MIN_INTERVAL_MINUTES,
+} from '../integrations/withings/sync.ts'
 import { auditError, auditInfo, auditWarn } from './audit-log.ts'
 import { getSettings } from './settings.ts'
 
@@ -74,6 +83,7 @@ export type SchedulableProvider =
   | 'oura'
   | 'rescuetime'
   | 'weather'
+  | 'withings'
 
 /**
  * Poll interval for a provider: the user's per-provider setting, else their
@@ -110,6 +120,8 @@ export interface SyncProviderConfig {
   oura?: OuraClientType
   /** Gravl API client (optional - if not provided, Gravl sync is disabled) */
   gravl?: GravlClient
+  /** Withings API client (optional - if not provided, Withings sync is disabled) */
+  withings?: WithingsClient
   /**
    * Home Assistant location pull (optional - if not provided, it is disabled). Its
    * own `onLocationsSynced` fires detection and deduction, so nothing is chained here.
@@ -449,6 +461,38 @@ export function createSyncProvider(config: SyncProviderConfig): SyncProvider {
         await config.syncWeather(user)
       } catch (error) {
         auditError(user, 'sync', 'Failed to auto-sync weather', { error: String(error) })
+      }
+    }),
+
+    syncWithingsIfNeeded: debounced('syncWithingsIfNeeded', async (user: string): Promise<void> => {
+      const withings = config.withings
+      if (!withings) return
+
+      try {
+        if (!(await withings.isConnected(user))) return
+        await withings.ensurePush(user)
+
+        const syncState = await getSyncState(user, 'withings', WITHINGS_DATA_TYPE)
+        if (isWithingsRateLimited(syncState)) return
+
+        const settings = await getSettings(user)
+        const interval = Math.max(
+          WITHINGS_MIN_INTERVAL_MINUTES,
+          resolveSyncInterval(settings.sync_intervals, 'withings', WITHINGS_DEFAULT_INTERVAL_MINUTES),
+        )
+        const now = new Date()
+        if (!syncState?.last_sync_time || !isBefore(subMinutes(now, interval), syncState.last_sync_time)) {
+          auditInfo(user, 'sync', 'Auto-syncing Withings measurements')
+          const windowStart = syncState?.last_sync_time ?? subDays(now, FIRST_SYNC_FALLBACK_DAYS)
+          const result = await syncWithingsMeasurements(user, withings)
+          if (result.status === 'success' && result.points_written > 0) {
+            config.onActivitySynced?.(user, '*', windowStart, now)
+          }
+          return
+        }
+        await syncWithingsHistoryStep(user, withings)
+      } catch (error) {
+        auditError(user, 'sync', 'Failed to auto-sync Withings', { error: String(error) })
       }
     }),
   }

@@ -9,7 +9,7 @@ import {
   withoutOAuthReturn,
 } from './oauthReturn'
 
-const PROVIDERS: OAuthProvider[] = ['garmin', 'oura', 'strava', 'gravl']
+const PROVIDERS: OAuthProvider[] = ['garmin', 'oura', 'strava', 'gravl', 'withings']
 
 describe('oauthReturn', () => {
   it.each(PROVIDERS)('reads the code and state the %s callback hands over', (provider) => {

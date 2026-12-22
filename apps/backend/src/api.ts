@@ -30,6 +30,7 @@ import {
   setupGarminPush,
   setupOuraWebhook,
   setupStravaWebhook,
+  setupWithingsWebhook,
 } from './api/webhooks-setup.ts'
 import { createAuth } from './auth.ts'
 import { closeAllUserPools, dropUserDb, getDbForUser } from './db/connection.ts'
@@ -144,6 +145,7 @@ import { createAudioscrobblerRouter } from './integrations/scrobble-receiver/aud
 import { createListenBrainzRouter } from './integrations/scrobble-receiver/listenbrainz-router.ts'
 import { stravaClient } from './integrations/strava/client.ts'
 import { stravaWebhookBodyParser } from './integrations/strava/webhook-router.ts'
+import { withingsClient } from './integrations/withings/client.ts'
 import { createMcpRouter } from './mcp.ts'
 import { createActorAcceptNormalizer, createActorHtmlRouter } from './routes/actor-html-router.ts'
 import {
@@ -603,6 +605,13 @@ const main = async () => {
   }
   const dropbox = dropboxClient(getDropboxCredentials, apiBaseUrl)
 
+  const getWithingsCredentials = async () => {
+    const clientId = await centralDb.getServerSetting('withings_client_id')
+    const clientSecret = await centralDb.getServerSetting('withings_client_secret')
+    return clientId && clientSecret ? { clientId, clientSecret } : null
+  }
+  const withings = withingsClient(getWithingsCredentials, apiBaseUrl)
+
   const getGarminOAuthCredentials = async () => {
     const clientId = await centralDb.getServerSetting('garmin_client_id')
     const clientSecret = await centralDb.getServerSetting('garmin_client_secret')
@@ -717,6 +726,7 @@ const main = async () => {
     getLastFmApiKey: () => centralDb.getLastFmApiKey(),
     gravl,
     oura,
+    withings,
     onActivityDetailSynced,
     onActivitySynced: activityNotifier,
     onTrackWritten,
@@ -1149,6 +1159,7 @@ const main = async () => {
       { disconnect: (user) => strava.deauthorize(user), name: 'Strava' },
       { disconnect: (user) => gravl.disconnect(user), name: 'Gravl' },
       { disconnect: (user) => dropbox.disconnect(user), name: 'Dropbox' },
+      { disconnect: (user) => withings.disconnect(user), name: 'Withings' },
       { disconnect: (user) => garminOAuth.disconnect(user), name: 'Garmin' },
     ],
     listUsers: () => listUserNames(userDb),
@@ -1786,6 +1797,7 @@ const main = async () => {
       syncHomeAssistant,
       tagActorHost,
       webHost,
+      withings,
     }),
   )
 
@@ -1891,6 +1903,7 @@ const main = async () => {
     oura,
     garmin,
     gravl,
+    withings,
     syncHomeAssistant,
     stravaQueue,
     calorieQueue,
@@ -1914,6 +1927,7 @@ const main = async () => {
     strava,
     dropbox,
     dropboxService,
+    withings,
   })
 
   if (stravaQueue) {
@@ -1935,6 +1949,14 @@ const main = async () => {
     isReadOnly,
     pushQueue: garminPushQueue,
     sessionSecret,
+  })
+
+  const withingsWebhook = setupWithingsWebhook({
+    centralDb,
+    httpd,
+    isReadOnly,
+    onActivitySynced: activityNotifier,
+    withings,
   })
 
   const ouraWebhookManager = await setupOuraWebhook({
@@ -2126,6 +2148,7 @@ const main = async () => {
       stopSessionsValidFromRefresh()
       detectionTrigger.clearPendingDetections()
       ouraWebhookManager?.shutdown()
+      withingsWebhook.clearPendingWebhookSyncs()
     },
   })
 

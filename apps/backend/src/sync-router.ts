@@ -26,6 +26,7 @@ import {
   syncRescueTimeBodySchema,
   syncStravaBodySchema,
   syncWeatherBodySchema,
+  syncWithingsBodySchema,
   type ActivityWatchSyncResponse,
   type ActivityWatchSyncResult,
   type ActivityWatchSyncStatusResponse,
@@ -78,6 +79,11 @@ import {
   type SyncOuraBody,
   type SyncRescueTimeBody,
   type SyncStravaBody,
+  type SyncWithingsBody,
+  type WithingsPushStatus,
+  type WithingsSyncResponse,
+  type WithingsSyncResult,
+  type WithingsSyncStatusResponse,
   type SyncResponse,
   syncStateResetQuerySchema,
   type SyncStateResetQuery,
@@ -213,6 +219,15 @@ export interface SyncRouterDeps {
   syncGravl?: (user: string, options: { fullResync?: boolean; startDate?: Date }) => Promise<GravlSyncResult>
   getGravlSyncStates?: (user: string) => Promise<ProviderSyncStatus[]>
   resetGravlSyncState?: (user: string) => Promise<void>
+  /** Absent when the Withings integration is not wired (tests); answers null when the user has not connected it. */
+  syncWithings?: (
+    user: string,
+    options: { fullResync?: boolean; startDate?: Date },
+  ) => Promise<WithingsSyncResult | null>
+  getWithingsSyncStatus?: (
+    user: string,
+  ) => Promise<{ states: ProviderSyncStatus[]; push: WithingsPushStatus }>
+  resetWithingsSyncState?: (user: string) => Promise<void>
   /** Absent when the Home Assistant integration is not wired (tests). */
   syncHomeAssistant?: (
     user: string,
@@ -812,6 +827,57 @@ export const createSyncRouter = (deps: SyncRouterDeps, authMiddleware: AnyMiddle
     const user = req.user!
     try {
       await deps.resetGravlSyncState?.(user)
+      res.json({ success: true })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      res.status(500).json({ error: message, success: false })
+    }
+  })
+
+  router.post<ParamsDictionary, WithingsSyncResponse, SyncWithingsBody>(
+    '/withings',
+    authMiddleware,
+    validateBody(syncWithingsBodySchema),
+    async (req, res) => {
+      const user = req.user!
+      const { full_resync, start_date } = req.body
+      if (!deps.syncWithings) {
+        return res.status(400).json({ error: 'Withings integration is not available', success: false })
+      }
+      try {
+        const result = await deps.syncWithings(user, {
+          fullResync: full_resync,
+          startDate: start_date ? new Date(start_date) : undefined,
+        })
+        if (!result) return res.status(400).json({ error: 'Withings is not connected', success: false })
+        res.json({ result, success: true })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error'
+        res.status(500).json({ error: message, success: false })
+      }
+    },
+  )
+
+  router.get<ParamsDictionary, WithingsSyncStatusResponse>(
+    '/withings/status',
+    authMiddleware,
+    async (req, res) => {
+      const user = req.user!
+      try {
+        if (!deps.getWithingsSyncStatus) return res.json({ states: [], success: true })
+        const { push, states } = await deps.getWithingsSyncStatus(user)
+        res.json({ push, states, success: true })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error'
+        res.status(500).json({ error: message, success: false })
+      }
+    },
+  )
+
+  router.delete<ParamsDictionary, SyncResponse>('/withings/state', authMiddleware, async (req, res) => {
+    const user = req.user!
+    try {
+      await deps.resetWithingsSyncState?.(user)
       res.json({ success: true })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error'
