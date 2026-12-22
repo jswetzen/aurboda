@@ -84,6 +84,9 @@ import {
   syncStatusQuerySchema,
   type SyncStatusQuery,
   type SyncStatusResponse,
+  type DropboxSyncResponse,
+  type DropboxSyncStart,
+  type DropboxSyncStatusResponse,
   type SyncWeatherBody,
   type WeatherSyncResponse,
   type WeatherSyncResult,
@@ -224,6 +227,10 @@ export interface SyncRouterDeps {
   ) => Promise<WeatherSyncResult>
   getWeatherSyncStates?: (user: string) => Promise<ProviderSyncStatus[]>
   resetWeatherSyncState?: (user: string) => Promise<void>
+  /** Absent when the Dropbox integration is not wired (tests). */
+  startDropboxSync?: (user: string) => Promise<DropboxSyncStart>
+  getDropboxSyncStates?: (user: string) => Promise<ProviderSyncStatus[]>
+  resetDropboxSyncState?: (user: string) => Promise<void>
   getActivityWatchSyncStates: (user: string) => Promise<ProviderSyncStatus[]>
   getSyncStatus: (user: string, provider: SyncStatusQuery['provider']) => Promise<SyncStatus>
   getPendingOutboundSync: (user: string, limit?: number) => Promise<PendingOutboundSyncResult>
@@ -909,6 +916,42 @@ export const createSyncRouter = (deps: SyncRouterDeps, authMiddleware: AnyMiddle
     const user = req.user!
     try {
       await deps.resetWeatherSyncState?.(user)
+      res.json({ success: true })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      res.status(500).json({ error: message, success: false })
+    }
+  })
+
+  router.post<Record<string, never>, DropboxSyncResponse>('/dropbox', authMiddleware, async (req, res) => {
+    if (!deps.startDropboxSync) {
+      return res.status(400).json({ error: 'Dropbox integration is not available', success: false })
+    }
+    try {
+      res.status(202).json({ status: await deps.startDropboxSync(req.user!), success: true })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      res.status(500).json({ error: message, success: false })
+    }
+  })
+
+  router.get<Record<string, never>, DropboxSyncStatusResponse>(
+    '/dropbox/status',
+    authMiddleware,
+    async (req, res) => {
+      try {
+        const states = deps.getDropboxSyncStates ? await deps.getDropboxSyncStates(req.user!) : []
+        res.json({ states, success: true })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error'
+        res.status(500).json({ error: message, success: false })
+      }
+    },
+  )
+
+  router.delete<Record<string, never>, SyncResponse>('/dropbox/state', authMiddleware, async (req, res) => {
+    try {
+      await deps.resetDropboxSyncState?.(req.user!)
       res.json({ success: true })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error'

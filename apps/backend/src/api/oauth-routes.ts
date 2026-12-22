@@ -14,6 +14,7 @@ import {
   type OAuthConnectUrlResponse,
 } from '@aurboda/api-spec'
 
+import type { DropboxClient } from '../integrations/dropbox/client.ts'
 import type { GarminOAuthClient } from '../integrations/garmin/oauth-client.ts'
 import type { GarminClient } from '../integrations/garmin/source.ts'
 import type { GravlClient } from '../integrations/gravl/client.ts'
@@ -26,6 +27,7 @@ import { readGarminPersonalKeyEnabled } from '../integrations/garmin/source.ts'
 
 type OuraClient = ReturnType<typeof ouraClient>
 import type { CentralDb } from '../services/central-db.ts'
+import type { DropboxService } from '../services/dropbox.ts'
 import type { OAuthCompletion, OAuthRefusal } from '../services/oauth-completion.ts'
 import type { AnyMiddleware } from '../typed-router.ts'
 
@@ -55,6 +57,8 @@ interface OAuthRoutesDeps {
   gravl: GravlClient
   oura: OuraClient
   strava: StravaClient
+  dropbox: Pick<DropboxClient, 'authCb' | 'complete' | 'getAuthorizeUrl'>
+  dropboxService: Pick<DropboxService, 'disconnect'>
   markNotificationsReadByType?: (user: string, type: string) => Promise<number>
 }
 
@@ -68,6 +72,8 @@ export const registerOAuthRoutes = ({
   gravl,
   oura,
   strava,
+  dropbox,
+  dropboxService,
   markNotificationsReadByType: markReadByType = pingWhenMarkedRead((user, type: string) =>
     markNotificationsReadByType(user, type),
   ),
@@ -287,6 +293,26 @@ export const registerOAuthRoutes = ({
       try {
         await upsertOAuthToken(user, { access_token: '', provider: 'strava' })
         await centralDb.deleteStravaAthleteMappingByUsername(user)
+        res.json({ success: true })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Disconnect failed'
+        res.status(500).json({ error: message, success: false })
+      }
+    },
+  )
+
+  httpd.get('/auth/dropbox/connect', authMiddleware, dropbox.getAuthorizeUrl)
+  httpd.get('/auth/dropboxcb', dropbox.authCb)
+  completeRoute('/auth/dropbox/complete', 'Dropbox', (user, code, state) =>
+    dropbox.complete(user, code, state),
+  )
+
+  httpd.post<Record<string, never>, AuthActionResponse>(
+    '/auth/dropbox/disconnect',
+    authMiddleware,
+    async (req, res) => {
+      try {
+        await dropboxService.disconnect(req.user!)
         res.json({ success: true })
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Disconnect failed'

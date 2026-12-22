@@ -10,7 +10,8 @@ or with a [coarse route](#coarse-routes), which it completes.
 Sources so far: [Strava](#strava), [Garmin Connect](#garmin-connect), [Google](#google) (Google Fit and
 Google Health, from Google Takeout), [Polar Flow](#polar-flow), [Apple Health](#apple-health) (the Health
 app's export of iPhone and Apple Watch history), [Oura](#oura), [Withings](#withings),
-[activity files](#activity-files) (FIT, GPX and TCX files from any device or app), and [Last.fm](#lastfm) (a CSV
+[activity files](#activity-files) (FIT, GPX and TCX files from any device or app, also straight from a
+[Dropbox](./dropbox.md) folder), and [Last.fm](#lastfm) (a CSV
 export of the whole scrobble history). Each source is one entry in `archiveImportSources`
 (`packages/api-spec/src/archive-import-sources.ts`) and one adapter in
 `apps/backend/src/services/archive-imports/`.
@@ -885,7 +886,9 @@ keys it holds. To report a mismatch, open an issue on GitHub with those messages
 ### Getting the files
 
 Any number of activity files, from any device or app: Suunto, Coros, Wahoo, Zwift, bike computers, and the
-per-activity export most apps have. In Aurboda, open **Data sources → Import → Activity files** (the Add page
+per-activity export most apps have. Files an app saves to Dropbox, such as Wahoo's, can arrive by themselves
+instead: [Dropbox](./dropbox.md) watches a folder and imports each new file through this import, one run per
+sync. In Aurboda, open **Data sources → Import → Activity files** (the Add page
 links there too, under its activity form) and choose the files, or drop them on the page. They can be:
 
 - FIT, GPX or TCX files, gzipped (`.fit.gz`, `.gpx.gz`, `.tcx.gz`) or not. The format is told by the content,
