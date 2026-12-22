@@ -17,6 +17,7 @@ import {
   newWeightGoal,
   type TargetGoalDraft,
   validateTarget,
+  withSavedStart,
 } from './targetGoalEdits'
 import { TargetGoalFields } from './TargetGoalFields'
 import './GoalsSettings.css'
@@ -136,7 +137,7 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
       void queryClient.invalidateQueries({ queryKey: ['goalsProgress'] })
       void queryClient.invalidateQueries({ queryKey: ['goalHistory'] })
       setSaveStatus({ status: 'saved', time: new Date() })
-      setLocalGoals((local) => local.map((g) => ({ ...g, isNew: false })))
+      setLocalGoals((local) => local.map((g) => ({ ...withSavedStart(g, data.goals ?? []), isNew: false })))
     },
   })
 

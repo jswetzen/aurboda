@@ -101,7 +101,7 @@ export function TargetGoalFields({ goal, onEdit, onCommit, onBlur }: TargetGoalF
               onBlur={onBlur}
               placeholder="-"
             />
-            <span class="unit">%/week</span>
+            <span class="unit">%</span>
           </div>
         </div>
       )}

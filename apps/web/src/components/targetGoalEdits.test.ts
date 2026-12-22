@@ -12,6 +12,7 @@ import {
   setTargetValue,
   type TargetDraft,
   validateTarget,
+  withSavedStart,
 } from './targetGoalEdits'
 
 const today = '2027-01-15'
@@ -89,5 +90,24 @@ describe('validateTarget', () => {
     [{ date: '2027-01-16', value: 78 }, null],
   ])('%o: %s', (target, error) => {
     expect(validateTarget(target, today)).toBe(error)
+  })
+})
+
+describe('withSavedStart', () => {
+  const saved = {
+    ...newWeightGoal('g1'),
+    target: { start_date: '2026-12-01', start_value: 86, value: 78 },
+  }
+
+  test('an emptied start value takes the one the server read, even when it is the old one', () => {
+    const local = { ...newWeightGoal('g1'), target: { start_date: '2026-12-01', value: 78 } }
+    expect(withSavedStart(local, [saved]).target).toEqual(saved.target)
+  })
+
+  test('a typed start value and a goal that was not saved stay as they are', () => {
+    const typed = { ...saved, target: { ...saved.target, start_value: 90 } }
+    expect(withSavedStart(typed, [saved])).toBe(typed)
+    const unsaved = newWeightGoal('g2')
+    expect(withSavedStart(unsaved, [saved])).toBe(unsaved)
   })
 })

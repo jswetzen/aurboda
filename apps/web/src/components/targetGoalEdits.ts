@@ -1,4 +1,4 @@
-import type { Goal, TrendGoal, TrendGoalTarget } from '@aurboda/api-spec'
+import { defaultTrendHalfLifeDays, type Goal, type TrendGoal, type TrendGoalTarget } from '@aurboda/api-spec'
 
 /** A target being typed: the value may still be missing. */
 export type TargetDraft = Omit<TrendGoalTarget, 'value'> & { value?: number }
@@ -17,7 +17,7 @@ export const newWeightGoal = (id: string): TargetGoalDraft => ({
   aggregation: 'mean',
   display_period: 'daily',
   goal_type: 'trend',
-  half_life_days: 7,
+  half_life_days: defaultTrendHalfLifeDays({ pattern: 'weight', source_type: 'metric' }),
   id,
   pattern: 'weight',
   source_type: 'metric',
@@ -55,6 +55,15 @@ export const setStartDate = (goal: TargetGoalDraft, raw: string): TargetGoalDraf
 
 export const setStartValue = (goal: TargetGoalDraft, raw: string): TargetGoalDraft =>
   edited(goal, { start_value: parseNumber(raw) })
+
+/** The goal with the start the server filled in for it, when it was saved without one. */
+export const withSavedStart = <T extends GoalDraft>(goal: T, saved: Goal[]): T => {
+  if (!isTargetGoal(goal) || goal.target.start_value !== undefined) return goal
+  const stored = saved.find((g) => g.id === goal.id)
+  if (!stored || !isTargetGoal(stored)) return goal
+  const { start_date, start_value } = stored.target
+  return { ...goal, target: { ...goal.target, start_date, start_value } }
+}
 
 /** The pace the target has, or `chosen` while its field is still empty. */
 export const paceMode = ({ date, rate_pct_per_week }: TargetDraft, chosen: PaceMode): PaceMode => {
