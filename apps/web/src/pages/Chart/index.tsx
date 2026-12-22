@@ -30,7 +30,11 @@ import { useCallback, useEffect, useMemo, useState } from 'preact/hooks'
 import type { ChartOrigin } from '../../utils/chart-url'
 
 import { ActivityTypePicker } from '../../components/ActivityTypePicker'
-import { BreakdownMaskPicker, JournalFiltersNote } from '../../components/AddToDashboardModal'
+import {
+  BreakdownMaskPicker,
+  DailyToVisitorsField,
+  JournalFiltersNote,
+} from '../../components/AddToDashboardModal'
 import { BarChart, type BarClickInfo } from '../../components/charts/BarChart'
 import { BreakdownLegend } from '../../components/charts/breakdown'
 import { ChartMenu } from '../../components/charts/ChartMenu'
@@ -51,6 +55,7 @@ import { TrendLineChart } from '../../components/charts/TrendLineChart'
 import { useChartFirstDay } from '../../components/charts/useChartFirstDay'
 import { goalsHref } from '../../components/goalPrefill'
 import { MetricPicker } from '../../components/MetricPicker'
+import { OutlierThresholdInput } from '../../components/OutlierThresholdInput'
 import { SessionGroupPicker } from '../../components/sessions/SessionGroupPicker'
 import {
   categoricalFields,
@@ -132,6 +137,8 @@ import {
   initialMaskedFields,
   parseChartOrigin,
   replaceWidgetInConfig,
+  showsDaily,
+  withDailyForVisitors,
 } from './updateWidget'
 import './style.css'
 
@@ -480,7 +487,12 @@ function SourcePicker({
               Metric
               <MetricPicker
                 value={state.pattern}
-                onChange={(pattern) => onUpdate({ pattern })}
+                onChange={(pattern) =>
+                  onUpdate({
+                    pattern,
+                    ...(pattern === state.pattern ? {} : { outlier_threshold: undefined }),
+                  })
+                }
                 placeholder="Search metrics..."
               />
             </>
@@ -653,15 +665,10 @@ function MetricMeanControls({
       {state.missing_days !== 'zero' && (
         <label title="Leaves a day out of the trend when it is further than this from the median of the 7 days before it">
           Ignore outliers beyond
-          <input
-            type="number"
-            min={0}
-            step="any"
-            value={state.outlier_threshold ?? ''}
-            placeholder="Off"
-            onChange={(e) =>
-              onUpdate({ outlier_threshold: parseOutlierThreshold((e.target as HTMLInputElement).value) })
-            }
+          <OutlierThresholdInput
+            key={state.pattern}
+            value={state.outlier_threshold}
+            onCommit={(outlier_threshold) => onUpdate({ outlier_threshold })}
           />
         </label>
       )}
@@ -1218,6 +1225,7 @@ function UpdateChartOnBoard({ state, origin }: { state: ChartState; origin: Char
   const [expanded, setExpanded] = useState(false)
   const [title, setTitle] = useState('')
   const [masked, setMasked] = useState<string[]>([])
+  const [dailyToVisitors, setDailyToVisitors] = useState(false)
 
   const toggleMasked = (field: string) =>
     setMasked((prev) => (prev.includes(field) ? prev.filter((f) => f !== field) : [...prev, field]))
@@ -1248,7 +1256,10 @@ function UpdateChartOnBoard({ state, origin }: { state: ChartState; origin: Char
   const updateMutation = useMutation({
     mutationFn: async () => {
       if (!targetConfig) return
-      const widget = buildWidgetFromState(state, title.trim(), origin.widget_id, masked)
+      const widget = withDailyForVisitors(
+        buildWidgetFromState(state, title.trim(), origin.widget_id, masked),
+        isHome || dailyToVisitors,
+      )
       const nextConfig = replaceWidgetInConfig(targetConfig, origin.section_id, origin.widget_id, widget)
       if (isHome) await saveDashboard(nextConfig)
       else await updateSharedDashboard(origin.board_id, { config: nextConfig })
@@ -1274,6 +1285,7 @@ function UpdateChartOnBoard({ state, origin }: { state: ChartState; origin: Char
           onClick={() => {
             setTitle(chartWidgetTitle(existingWidget) ?? '')
             setMasked(initialMaskedFields(state.breakdown_fields, existingWidget))
+            setDailyToVisitors(showsDaily(existingWidget))
             setExpanded(true)
           }}
         >
@@ -1310,6 +1322,12 @@ function UpdateChartOnBoard({ state, origin }: { state: ChartState; origin: Char
       <JournalFiltersNote
         shared={!isHome}
         source={{ ...journalFilters(state), source_type: state.source_type }}
+      />
+      <DailyToVisitorsField
+        shared={!isHome}
+        widget={buildWidgetFromState(state, '')}
+        checked={dailyToVisitors}
+        onChange={setDailyToVisitors}
       />
       <div class="goal-form-actions">
         <button class="btn-cancel" onClick={() => setExpanded(false)}>

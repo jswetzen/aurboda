@@ -138,6 +138,16 @@ const flaggedTrendSql = (params: unknown[], flagged: FlaggedWindow[], tz: string
 /** Fewer measured days than this in the week before a day is too little to call the day an outlier. */
 const OUTLIER_MIN_DAYS = 3
 
+/** The days before a day whose median it is held against; read before the warm-up, so its first day has them too. */
+const OUTLIER_WINDOW_DAYS = 7
+
+const metricWarmupLength = (
+  halfLifeDays: number,
+  multiplier: number,
+  outlierThreshold: number | undefined,
+): number =>
+  warmupLength(halfLifeDays, multiplier) + (outlierThreshold === undefined ? 0 : OUTLIER_WINDOW_DAYS)
+
 /**
  * The `daily_values` CTE over `raw_days`: `daily_value` enters the EMA, `measured_value` is what was measured. They
  * differ on the days an outlier threshold leaves out. The median is of the measured days, left-out ones included, so
@@ -157,7 +167,7 @@ const outlierGateSql = (params: unknown[], threshold: number | undefined): strin
           COUNT(p.daily_value) AS days,
           percentile_cont(0.5) WITHIN GROUP (ORDER BY p.daily_value) AS median
         FROM raw_days p
-        WHERE p.day < r.day AND p.day >= r.day - 7
+        WHERE p.day < r.day AND p.day >= r.day - ${OUTLIER_WINDOW_DAYS}
       ) prior`
 
 /**
@@ -179,7 +189,7 @@ const calculateMetricTrend = async (
   outlierThreshold?: number,
 ): Promise<{ currentValue: number; dailyValues: TrendDailyValue[]; history: TrendHistoryPoint[] }> => {
   const multiplier = aggregation === 'mean' ? 1 : displayPeriodMultipliers[displayPeriod]
-  const warmupDays = lookbackDays + warmupLength(halfLifeDays, multiplier)
+  const warmupDays = lookbackDays + metricWarmupLength(halfLifeDays, multiplier, outlierThreshold)
   const sources = await sourceFilterFor(user, metric)
   const weight = 'EXP(-$3::float * (dv.day - dv2.day)::float / $5::float)'
   const params: unknown[] = [
@@ -777,7 +787,7 @@ const getMetricTrend = async (
   const anchorDay = anchorDayOf(input.end, tz)
   const multiplier = metricAggregation === 'mean' ? 1 : displayPeriodMultipliers[displayPeriod]
   const end = anchorDay === undefined ? new Date() : dayEndInTz(anchorDay, tz)
-  const readDays = lookbackDays + warmupLength(halfLifeDays, multiplier) + 2
+  const readDays = lookbackDays + metricWarmupLength(halfLifeDays, multiplier, outlierThreshold) + 2
   const start = new Date(end.getTime() - readDays * DAY_MS)
   const flagged = await loadFlaggedWindows(user, start, end, input.exclude_flagged)
   const [{ currentValue, dailyValues, history }, excludedPoints] = await Promise.all([

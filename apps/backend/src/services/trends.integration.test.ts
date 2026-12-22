@@ -205,6 +205,13 @@ describe('getTrend metric integration', () => {
       expect((await weightTrend()).current_value).toBeLessThan(without.current_value - 1)
     })
 
+    test('a short half-life and lookback still see the whole week before', async () => {
+      await weigh({ '09': 80, '11': 80, '13': 80, '15': 65 })
+      const result = await weightTrend({ half_life_days: 1, lookback_days: 1, outlier_threshold: 2 })
+      expect(result.daily_values).toEqual([{ date: '2026-03-15', outlier: true, value: 65 }])
+      expect(result.current_value).toBeCloseTo(80)
+    })
+
     test('a day exactly at the threshold is kept', async () => {
       await weigh({ '10': 80, '11': 80, '12': 80, '13': 82 })
       const result = await weightTrend({ outlier_threshold: 2 })

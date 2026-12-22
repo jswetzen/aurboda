@@ -8,13 +8,13 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'preact/hooks'
 
-import { parseOutlierThreshold } from '../../pages/Chart/chartMeasures'
 import { tagList } from '../../pages/Journal/journal-list'
 import { fetchCorrelationSelectors } from '../../state/api'
 import { SPARKLINE_DEFAULT_COLOR } from '../../theme'
 import { getMetricDisplayName } from '../../utils/metricLabels'
 import { ActivityTypePicker } from '../ActivityTypePicker'
 import { MetricPicker } from '../MetricPicker'
+import { OutlierThresholdInput } from '../OutlierThresholdInput'
 import { ActivityTimerConfigForm } from './ActivityTimerConfigForm'
 import { ChallengeCardConfigForm } from './ChallengeCardConfigForm'
 import { type ConfigValues, editConfigValues, withConfigValue } from './configValues'
@@ -548,7 +548,14 @@ export function DashboardEditor({
                 {(configValues.source_type as string) === 'metric' ? (
                   <MetricPicker
                     value={(configValues.pattern as string) ?? ''}
-                    onChange={(metric) => updateConfig('pattern', metric)}
+                    onChange={(metric) =>
+                      setConfigValues((prev) => ({
+                        ...(metric === prev.pattern
+                          ? prev
+                          : withConfigValue(prev, 'outlier_threshold', undefined)),
+                        pattern: metric,
+                      }))
+                    }
                     placeholder="Search metrics..."
                   />
                 ) : (
@@ -583,19 +590,20 @@ export function DashboardEditor({
                       />{' '}
                       Show daily averages as dots
                     </label>
+                    {sharedBoard && configValues.show_daily === true && (
+                      <p class="form-warning">
+                        Visitors will see each measured day's average, not only the trend.
+                      </p>
+                    )}
                   </div>
                   <div class="form-group">
                     <label>Ignore outliers beyond (in the metric's unit)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={(configValues.outlier_threshold as number) ?? ''}
-                      placeholder="Off"
-                      onChange={(e) => {
-                        const value = parseOutlierThreshold((e.target as HTMLInputElement).value)
+                    <OutlierThresholdInput
+                      key={configValues.pattern as string}
+                      value={configValues.outlier_threshold as number | undefined}
+                      onCommit={(value) =>
                         setConfigValues((prev) => withConfigValue(prev, 'outlier_threshold', value))
-                      }}
+                      }
                     />
                   </div>
                 </>
