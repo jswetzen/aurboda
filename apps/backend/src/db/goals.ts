@@ -1,6 +1,8 @@
 import type { Goal, MeasureGoal, MetricGoal, TrendGoal, TrendGoalTarget } from '@aurboda/api-spec'
 
-import { type Queryable, query, withUserTransaction } from './connection.ts'
+import type { Queryable } from './pool.ts'
+
+import { query, withUserTransaction } from './connection.ts'
 
 const rowBounds = (row: Record<string, unknown>): { max?: number; min?: number } => ({
   ...(row.max_value != null ? { max: row.max_value as number } : {}),
