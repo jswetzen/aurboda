@@ -50,6 +50,7 @@ import {
   insertTimeSeries,
   insertTimeSeriesCounted,
   insertTimeSeriesSkippingEqual,
+  landCatalogActivityType,
   listArchiveImportItems as listArchiveImportItemRecords,
   listArchiveImportRuns,
   listIndexedArchiveImportItems,
@@ -81,6 +82,7 @@ import { ouraAdapter } from './oura.ts'
 import { polarAdapter } from './polar.ts'
 import { stravaAdapter } from './strava.ts'
 import { withingsAdapter } from './withings.ts'
+import { zeroAdapter } from './zero.ts'
 
 export type { ArchiveImportDeps, ArchiveImportResult } from './types.ts'
 
@@ -94,6 +96,7 @@ const adapters: Record<ArchiveImportSource, ArchiveImportAdapter> = {
   polar: polarAdapter,
   strava: stravaAdapter,
   withings: withingsAdapter,
+  zero: zeroAdapter,
 }
 
 const ok = <T>(value: T): ArchiveImportResult<T> => ({ ok: true, value })
@@ -411,6 +414,11 @@ export const defaultArchiveImportDeps = ({
       insertActivity: (...args) => insertActivity(...args),
       insertTimeSeriesSkippingEqual: (...args) => insertTimeSeriesSkippingEqual(...args),
       writeCumulativeImport: (...args) => writeCumulativeImport(...args),
+    },
+    zero: {
+      findEquivalentActivity: (...args) => findEquivalentActivity(...args),
+      insertActivity: (...args) => insertActivity(...args),
+      landCatalogActivityType: (user, name) => landCatalogActivityType(user, name),
     },
   }
 }
