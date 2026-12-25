@@ -6,14 +6,17 @@ import type { ActivityTypeDefinition } from '../state/api'
 
 import { newId } from '../utils/uuid'
 import { GoalCurrentValue } from './GoalCurrentValue'
-import { newMetricGoal, newTrendGoal } from './goalEditing'
+import { isValidGoal, newMetricGoal, newTrendGoal } from './goalEditing'
 import { DurationHelp, GoalFields, GoalFormErrors, SavedFields } from './GoalFields'
 import { newMeasureGoal } from './measureGoalEdits'
+import { type GoalDraft, isTargetGoal, newWeightGoal } from './targetGoalEdits'
 import { useGoalDraft } from './useGoalDraft'
 import { useMeasurableTypes } from './useMeasurableTypes'
 import './NewGoalForm.css'
 
-type GoalKind = Goal['goal_type']
+type GoalKind = Goal['goal_type'] | 'weight'
+
+const kindOf = (goal: GoalDraft): GoalKind => (isTargetGoal(goal) ? 'weight' : goal.goal_type)
 
 const KINDS: { hint: string; kind: GoalKind; label: string }[] = [
   {
@@ -27,9 +30,18 @@ const KINDS: { hint: string; kind: GoalKind; label: string }[] = [
     label: 'Activity measure',
   },
   { hint: 'A moving average, such as runs per month', kind: 'trend', label: 'Trend' },
+  {
+    hint: 'A weight for your trend to reach, optionally by a date or at a weekly rate',
+    kind: 'weight',
+    label: 'Weight',
+  },
 ]
 
-const newGoalOf = (kind: GoalKind, measurable: ActivityTypeDefinition[], id: string): Goal | undefined => {
+const newGoalOf = (
+  kind: GoalKind,
+  measurable: ActivityTypeDefinition[],
+  id: string,
+): GoalDraft | undefined => {
   switch (kind) {
     case 'metric':
       return newMetricGoal(id)
@@ -37,19 +49,22 @@ const newGoalOf = (kind: GoalKind, measurable: ActivityTypeDefinition[], id: str
       return newMeasureGoal(measurable, id)
     case 'trend':
       return newTrendGoal(id)
+    case 'weight':
+      return newWeightGoal(id)
   }
 }
 
-function GoalKindField({ goal, onChange }: { goal: Goal; onChange: (goal: Goal) => void }) {
+function GoalKindField({ goal, onChange }: { goal: GoalDraft; onChange: (goal: GoalDraft) => void }) {
   const measurable = useMeasurableTypes()
-  const [left, setLeft] = useState<Partial<Record<GoalKind, Goal>>>({})
+  const current = kindOf(goal)
+  const [left, setLeft] = useState<Partial<Record<GoalKind, GoalDraft>>>({})
   const choose = (kind: GoalKind) => {
     const next = left[kind] ?? newGoalOf(kind, measurable, goal.id)
     if (!next) return
-    setLeft({ ...left, [goal.goal_type]: goal })
+    setLeft({ ...left, [current]: goal })
     onChange(next)
   }
-  const nothingToMeasure = measurable.length === 0 && goal.goal_type !== 'measure' && !left.measure
+  const nothingToMeasure = measurable.length === 0 && current !== 'measure' && !left.measure
   return (
     <div>
       <fieldset class="new-goal-kind">
@@ -61,7 +76,7 @@ function GoalKindField({ goal, onChange }: { goal: Goal; onChange: (goal: Goal) 
               <input
                 type="radio"
                 name="goal-kind"
-                checked={goal.goal_type === kind}
+                checked={current === kind}
                 disabled={disabled}
                 onChange={() => choose(kind)}
               />
@@ -70,7 +85,7 @@ function GoalKindField({ goal, onChange }: { goal: Goal; onChange: (goal: Goal) 
           )
         })}
       </fieldset>
-      <p class="new-goal-kind-hint">{KINDS.find(({ kind }) => kind === goal.goal_type)?.hint}</p>
+      <p class="new-goal-kind-hint">{KINDS.find(({ kind }) => kind === current)?.hint}</p>
     </div>
   )
 }
@@ -84,7 +99,7 @@ interface NewGoalFormProps {
 }
 
 export function NewGoalForm({ initialGoal, isSaving, saveError, onCreate, onCancel }: NewGoalFormProps) {
-  const draft = useGoalDraft(() => initialGoal ?? newMetricGoal(newId()))
+  const draft = useGoalDraft<GoalDraft>(() => initialGoal ?? newMetricGoal(newId()))
   const { error, goal } = draft
 
   return (
@@ -93,7 +108,7 @@ export function NewGoalForm({ initialGoal, isSaving, saveError, onCreate, onCanc
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
-        if (!error && !isSaving) onCreate(goal)
+        if (isValidGoal(goal) && !isSaving) onCreate(goal)
       }}
       onKeyDown={draft.onKeyDown}
     >

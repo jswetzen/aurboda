@@ -1,4 +1,4 @@
-import type { GoalHistoryDay } from '@aurboda/api-spec'
+import type { GoalHistoryDay, TrendGoalTarget } from '@aurboda/api-spec'
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -848,5 +848,61 @@ describe('getGoalHistory', () => {
         ['2026-02-03', 700, true],
       ])
     })
+  })
+})
+
+describe('getGoalHistory for a target goal', () => {
+  const goal = (target: TrendGoalTarget) => ({
+    aggregation: 'mean' as const,
+    display_period: 'daily' as const,
+    goal_type: 'trend' as const,
+    half_life_days: 7,
+    id: 'g-weight',
+    pattern: 'weight',
+    source_type: 'metric' as const,
+    target,
+  })
+  const history = async (target: TrendGoalTarget, values: number[]) => {
+    vi.mocked(settings.getEffectiveGoals).mockResolvedValue([goal(target)])
+    vi.mocked(trends.getTrend).mockResolvedValue({
+      aggregation: 'mean',
+      current_value: values.at(-1) ?? 0,
+      display_period: 'daily',
+      display_unit: 'kg',
+      half_life_days: 7,
+      history: values.map((value, i) => ({ date: `2026-01-0${i + 1}`, value })),
+      lookback_days: 30,
+      pattern: 'weight',
+      source_type: 'metric',
+    })
+    return (await getGoalHistory('u', 'g-weight', { bucket: 'day', lookback_days: 30 }))!
+  }
+
+  test('going down, the target is the maximum', async () => {
+    const result = await history({ start_date: '2026-01-01', start_value: 80, value: 78 }, [79, 78, 77])
+    expect(result.max).toBe(78)
+    expect(result.min).toBeUndefined()
+    expect(result.days?.map((d) => d.status)).toEqual(['over', 'met', 'met'])
+    expect(result).not.toHaveProperty('plan')
+  })
+
+  test('going up, the target is the minimum; without a start value the first day decides', async () => {
+    const result = await history({ start_date: '2026-01-01', value: 78 }, [77, 78, 79])
+    expect(result.min).toBe(78)
+    expect(result.max).toBeUndefined()
+    expect(result.days?.map((d) => d.status)).toEqual(['below', 'met', 'met'])
+  })
+
+  test('a weekly rate gives the plan line', async () => {
+    const result = await history(
+      { rate_pct_per_week: 1, start_date: '2026-01-01', start_value: 80, value: 76 },
+      [79],
+    )
+    expect(result.plan).toEqual({ date: '2026-02-05', start_date: '2026-01-01', start_value: 80, value: 76 })
+  })
+
+  test('no data has no bounds', async () => {
+    const result = await history({ start_date: '2026-01-01', value: 78 }, [])
+    expect(result).toMatchObject({ days: [], max: undefined, min: undefined })
   })
 })

@@ -1,6 +1,8 @@
-import type { Goal, GoalPreviewResponse } from '@aurboda/api-spec'
+import type { GoalPreviewResponse } from '@aurboda/api-spec'
 
 import { useQuery } from '@tanstack/react-query'
+
+import type { GoalDraft } from './targetGoalEdits'
 
 import { previewGoal } from '../state/api'
 import { goalDefinition } from './goalEditing'
@@ -11,7 +13,7 @@ export type GoalPreview =
   | ({ status: 'ready' } & Pick<GoalPreviewResponse, 'current' | 'title' | 'unit'>)
 
 /** The current value of a goal as it is typed, whatever its target. */
-export const useGoalPreview = (goal: Goal): GoalPreview => {
+export const useGoalPreview = (goal: GoalDraft): GoalPreview => {
   const definition = goalDefinition(goal)
   const typed = JSON.stringify(definition)
   const settled = useDebounced(typed, 400) === typed

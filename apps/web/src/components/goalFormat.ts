@@ -9,9 +9,12 @@ import {
   trendGoalTitle,
 } from '@aurboda/api-spec'
 
+import type { GoalDraft } from './targetGoalEdits'
+
 import { formatMeasure, measureGoalLabel } from '../utils/measures'
 import { metricLabels } from '../utils/metricLabels'
 import { getDisplayUnit } from './goalEditing'
+import { formatTargetValue } from './targetGoalText'
 import { trendAggregationOf } from './trendGoalEdits'
 
 export const formatValue = (metric: string, value: number): string => {
@@ -61,6 +64,14 @@ export interface GoalFormat {
 export const goalFormat = (progress: GoalProgress): GoalFormat => {
   switch (progress.goal_type) {
     case 'trend':
+      if (progress.target) {
+        return {
+          format: (v) => formatTargetValue(v, progress.display_unit),
+          label: trendGoalTitle(progress),
+          losingTomorrow: '',
+          windowLabel: progress.display_period,
+        }
+      }
       return {
         format: (v) =>
           progress.measure ? formatMeasure(progress.measure, v) : `${v.toFixed(2)} ${progress.display_unit}`,
@@ -131,7 +142,7 @@ const twoDecimals = (value: number): string => value.toLocaleString(undefined, {
 
 /** The current value in the unit the goal's Min and Max are typed in. */
 export const goalCurrentText = (
-  goal: Goal,
+  goal: GoalDraft,
   { current, unit }: Pick<GoalPreviewResponse, 'current' | 'unit'>,
 ): string => {
   if (goal.goal_type === 'trend') return `${twoDecimals(current)} ${unit}`.trim()
@@ -146,6 +157,7 @@ export const goalCurrentText = (
 export const goalValueFormat = (goal: Goal, unit?: string): ((value: number) => string) => {
   switch (goal.goal_type) {
     case 'trend':
+      if (goal.target) return (v) => formatTargetValue(v, unit ?? '')
       return goal.measure
         ? (v) => formatMeasure(goal.measure!, v)
         : (v) => `${v.toFixed(2)} ${unit ?? ''}`.trim()

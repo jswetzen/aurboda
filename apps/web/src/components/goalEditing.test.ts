@@ -17,6 +17,7 @@ import {
   withFieldValue,
   withGoal,
 } from './goalEditing'
+import { newWeightGoal } from './targetGoalEdits'
 
 const steps: Goal = { ...newMetricGoal('steps'), min: 70000 }
 const zone2: Goal = { goal_type: 'metric', id: 'zone2', metric: 'hr_zone_2_sec', min: 9000, window: '7d' }
@@ -112,6 +113,23 @@ describe('changes to the list of goals', () => {
     const { id, ...rest } = steps
     expect(sameGoal(steps, { ...rest, id, max: undefined } as Goal)).toBe(true)
     expect(sameGoal(steps, { ...steps, min: 1 })).toBe(false)
+  })
+
+  test('sameGoal compares what is in a target', () => {
+    const goal = { ...newWeightGoal('w'), target: { value: 78 } }
+    expect(sameGoal(goal, { ...goal, target: { value: 78 } })).toBe(true)
+    expect(sameGoal(goal, { ...goal, target: { value: 77 } })).toBe(false)
+  })
+
+  test('the definition of a target goal leaves the target out', () => {
+    expect(goalDefinition(newWeightGoal('w'))).toEqual({
+      aggregation: 'mean',
+      display_period: 'daily',
+      goal_type: 'trend',
+      half_life_days: 7,
+      pattern: 'weight',
+      source_type: 'metric',
+    })
   })
 
   test('withGoal appends a goal, and does not add it twice', () => {

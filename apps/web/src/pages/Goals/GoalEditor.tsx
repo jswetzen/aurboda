@@ -3,9 +3,11 @@ import type { Goal } from '@aurboda/api-spec'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 
+import type { GoalDraft } from '../../components/targetGoalEdits'
+
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { GoalCurrentValue } from '../../components/GoalCurrentValue'
-import { replaceGoal, sameGoal } from '../../components/goalEditing'
+import { isValidGoal, replaceGoal, sameGoal } from '../../components/goalEditing'
 import { DurationHelp, GoalFields, GoalFormErrors, SavedFields } from '../../components/GoalFields'
 import { useGoalDraft } from '../../components/useGoalDraft'
 import { useSaveGoals } from '../../components/useSaveGoals'
@@ -40,7 +42,7 @@ export function GoalEditor({
 }: GoalEditorProps) {
   const queryClient = useQueryClient()
   const [original] = useState(saved)
-  const draft = useGoalDraft(() => original)
+  const draft = useGoalDraft<GoalDraft>(() => original)
   const save = useSaveGoals()
   const remove = useSaveGoals()
   const [failure, setFailure] = useState<string>()
@@ -72,10 +74,10 @@ export function GoalEditor({
     else onLateOutcome(lateMessage)
   }
 
-  const saveGoal = () =>
+  const saveGoal = (edited: Goal) =>
     run(
       async () => {
-        await save.mutateAsync((goals) => replaceSaved(goals, goal))
+        await save.mutateAsync((goals) => replaceSaved(goals, edited))
         void queryClient.invalidateQueries({ queryKey: ['goalHistory', goal.id] })
         void queryClient.invalidateQueries({ queryKey: ['goalBest', goal.id] })
         void queryClient.invalidateQueries({ queryKey: ['goalStreaks'] })
@@ -95,7 +97,7 @@ export function GoalEditor({
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
-        if (!error && !busy) void saveGoal()
+        if (isValidGoal(goal) && !busy) void saveGoal(goal)
       }}
       onKeyDown={(e) => {
         draft.onKeyDown(e)

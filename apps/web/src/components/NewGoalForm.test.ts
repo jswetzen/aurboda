@@ -152,6 +152,30 @@ describe('NewGoalForm', () => {
     })
   })
 
+  it('creates a weight goal, which has a target instead of bounds', async () => {
+    await open()
+    await choose('Weight')
+    expect(control('Min')).toBeNull()
+    submit()
+    expect(onCreate).not.toHaveBeenCalled()
+    act(() => {
+      const input = root.querySelector<HTMLInputElement>('input[aria-label="Target"]')!
+      input.value = '78'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    submit()
+    expect(onCreate).toHaveBeenCalledWith({
+      aggregation: 'mean',
+      display_period: 'daily',
+      goal_type: 'trend',
+      half_life_days: 7,
+      id: expect.any(String),
+      pattern: 'weight',
+      source_type: 'metric',
+      target: { value: 78 },
+    })
+  })
+
   it('does not offer to create an activity type', async () => {
     await open()
     await choose('Trend')

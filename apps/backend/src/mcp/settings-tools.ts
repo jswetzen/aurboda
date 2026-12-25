@@ -49,7 +49,7 @@ export const registerSettingsTools = (
 
   server.tool(
     'update_user_settings',
-    "Update user settings. Can set birth date (for age-based HR zones) and/or custom HR zone thresholds. Setting tz alone is a choice by hand: it turns tz_follows_device off, so the Android app's sync stops replacing it with the phone's zone; set tz_follows_device true to follow the phone again.",
+    "Update user settings. Can set birth date (for age-based HR zones) and/or custom HR zone thresholds. Setting tz alone is a choice by hand: it turns tz_follows_device off, so the Android app's sync stops replacing it with the phone's zone; set tz_follows_device true to follow the phone again. In `goals`, a trend goal takes min/max, or for a metric a `target`: a value to reach (e.g. body weight), optionally by a date or at a weekly rate in percent of the start value. Its start_date and start_value are filled in from today and the trend when left out.",
     { ...updateSettingsInputSchema.shape },
     async (params) => {
       const result = await validateAndUpdateSettings(user, params, onHrSettingsChanged, onProfileChanged)
@@ -91,10 +91,10 @@ export const registerSettingsTools = (
   server.tool(
     'get_goals',
     `Get the progress toward all user goals, their streaks, the history of one goal, or the current value of a goal that is not saved.
-- progress (default): current value, min/max targets, and how much will be lost when the oldest day exits the rolling window.
+- progress (default): current value, min/max targets, and how much will be lost when the oldest day exits the rolling window. For a trend goal with a target it returns, instead of min/max, \`target\`: the share of the way done, what remains, the status, the pace per week, the projected arrival days (earliest, expected, latest) and the plan when a date or weekly rate is set.
 - streaks: per goal, completed_days is the finished days in a row on target, ending yesterday (days before the goal's first data do not count); streak (absent when there is none) says whether today is open (on target yesterday, short today, with needed_today: what today needs), locked (on target today and it cannot fall before the day ends, with needed_tomorrow) or on_target, and the day count to show. Slower than progress: it walks each goal's history.
-- history: value and on-target status (below/met/over) of the goal \`id\` per past day in the user's device timezone (UTC when unset), or with bucket=month the count of on-target days per month. A day's value is the goal's rolling window sum (metric goals), rolling window sum or max (measure goals) or EMA (trend goals) at the end of that day, judged against the goal's current min/max. Today is partial and not counted in the summary or months. summary.longest_streak is the longest run of completed on-target days in the range (the most recent when tied; days before the goal's first data do not count), absent when none was on target.
-- preview: current value, unit and title of the goal given (what it measures, without id, min and max), as its progress would be. Nothing is saved.`,
+- history: value and on-target status (below/met/over) of the goal \`id\` per past day in the user's device timezone (UTC when unset), or with bucket=month the count of on-target days per month. A day's value is the goal's rolling window sum (metric goals), rolling window sum or max (measure goals) or EMA (trend goals) at the end of that day, judged against the goal's current min/max. Today is partial and not counted in the summary or months. summary.longest_streak is the longest run of completed on-target days in the range (the most recent when tied; days before the goal's first data do not count), absent when none was on target. A trend goal with a target is judged against the target value, as a maximum on the way down and a minimum on the way up, and has \`plan\` when a date or weekly rate is set.
+- preview: current value, unit and title of the goal given (what it measures, without id, min, max and target), as its progress would be. Nothing is saved.`,
     { ...getGoalsToolSchema.shape },
     async ({ view = 'progress', ...given }) => {
       const problem = parameterError(`view "${view}"`, given, goalViewParameters[view])

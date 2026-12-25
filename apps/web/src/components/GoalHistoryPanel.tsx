@@ -38,18 +38,40 @@ const useStreakSummary = (goalId: string): string | null => {
   return streakSummaryText(current, bestData?.summary.longest_streak, localDateKey(new Date()))
 }
 
+/** The day counts and the streak; a target goal has none to tell until a day is at the target. */
+function HistorySummary({ data, isTarget }: { data: GoalHistoryResponse; isTarget: boolean }) {
+  const streakText = useStreakSummary(data.goal.id)
+  const today = data.days?.find((d) => d.partial)
+  if (isTarget && today?.status !== 'met' && data.summary.days_met === 0) return null
+  return (
+    <>
+      <p class="goal-history-summary">{summaryText(data.summary, data.bucket, today?.status, isTarget)}</p>
+      {streakText && <p class="goal-history-streak">{streakText}</p>}
+    </>
+  )
+}
+
+const footnote = (data: GoalHistoryResponse, isTarget: boolean): string => {
+  if (isTarget) {
+    return `Each point is the trend at the end of that day in your device timezone (UTC when unset). The green dashed line is the target${data.plan ? ', the grey one your plan' : ''}.`
+  }
+  const lead =
+    data.bucket === 'month'
+      ? 'Bars show the days on target each month, out of the days counted.'
+      : 'Each day shows the goal value at the end of that day in your device timezone (UTC when unset).'
+  return `${lead} Today is not counted yet. Every day is judged against the current target.`
+}
+
 export function GoalHistoryPanel({ goal, range, onRangeChange }: GoalHistoryPanelProps) {
+  const isTarget = goal.goal_type === 'trend' && goal.target !== undefined
   const { data, isError, isLoading } = useQuery({
-    queryFn: () => fetchGoalHistory(goal.id, rangeToQuery(range)),
+    queryFn: () => fetchGoalHistory(goal.id, rangeToQuery(range, isTarget)),
     queryKey: ['goalHistory', goal.id, range],
     staleTime: 5 * 60_000,
   })
 
-  const streakText = useStreakSummary(goal.id)
   const unit = data?.unit
   const format = useMemo(() => goalValueFormat(goal, unit), [goal, unit])
-
-  const today = data?.days?.find((d) => d.partial)
 
   return (
     <div class="goal-history-panel">
@@ -66,22 +88,18 @@ export function GoalHistoryPanel({ goal, range, onRangeChange }: GoalHistoryPane
 
       {data && (
         <>
-          <p class="goal-history-summary">{summaryText(data.summary, data.bucket, today?.status)}</p>
-          {streakText && <p class="goal-history-streak">{streakText}</p>}
+          <HistorySummary data={data} isTarget={isTarget} />
           <GoalHistoryChart
             days={data.days}
             months={data.months}
             min={data.min}
             max={data.max}
             mode={chartMode(data)}
+            isTarget={isTarget}
+            plan={data.plan}
             formatValue={format}
           />
-          <p class="goal-history-footnote">
-            {data.bucket === 'month'
-              ? 'Bars show the days on target each month, out of the days counted. '
-              : 'Each day shows the goal value at the end of that day in your device timezone (UTC when unset). '}
-            Today is not counted yet. Every day is judged against the current target.
-          </p>
+          <p class="goal-history-footnote">{footnote(data, isTarget)}</p>
         </>
       )}
     </div>

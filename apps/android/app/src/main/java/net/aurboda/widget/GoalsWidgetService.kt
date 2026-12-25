@@ -103,7 +103,7 @@ class GoalsRemoteViewsFactory(
 
         views.setTextViewText(R.id.goal_label, goal.title)
 
-        val valueText = formatGoalValue(goal.current, goal.unit)
+        val valueText = goalValueText(goal)
         if (isGoalKeptAtZero(goal.min, goal.max, goal.current)) {
             views.setTextViewText(R.id.goal_value, "★ $valueText")
             views.setTextColor(R.id.goal_value, COLOR_MET)
@@ -114,12 +114,11 @@ class GoalsRemoteViewsFactory(
 
         views.setTextViewText(R.id.goal_losing, hintText(goalHint(goal)))
 
-        val target = goal.max ?: goal.min ?: 1.0
-        val progressPercent = (goal.current / target) * 100
+        val progressPercent = goalBarPercent(goal)
         val cappedProgress = progressPercent.coerceIn(0.0, 100.0).toInt()
         views.setProgressBar(R.id.goal_progress, 100, cappedProgress, false)
 
-        val progressColor = goalProgressColor(goal.min, goal.max, goal.current)
+        val progressColor = goalColor(goal)
         views.setColorStateList(
             R.id.goal_progress,
             "setProgressTintList",

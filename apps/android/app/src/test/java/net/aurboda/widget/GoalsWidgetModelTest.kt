@@ -168,4 +168,74 @@ class GoalsWidgetModelTest {
             assertNotEquals(COLOR_OVER_MAX, color)
         }
     }
+
+    private fun weight(
+        current: Double = 82.3,
+        progress: Double? = 0.4,
+        status: String = "projected",
+        earliest: String? = null,
+        latest: String? = null,
+    ) = WidgetGoalProgress(
+        id = "a0000004-0000-4000-8000-000000000004",
+        title = "Weight",
+        current = current,
+        unit = "kg",
+        targetValue = 78.0,
+        targetProgress = progress,
+        targetStatus = status,
+        projectedEarliest = earliest,
+        projectedLatest = latest,
+    )
+
+    @Test
+    fun `a target goal's bar is the share of the way done`() {
+        assertEquals(40.0, goalBarPercent(weight()), 1e-9)
+        assertEquals(100.0, goalBarPercent(weight(progress = 1.0, status = "reached")), 1e-9)
+        assertEquals(0.0, goalBarPercent(weight(progress = null)), 1e-9)
+    }
+
+    @Test
+    fun `other goals fill towards the maximum or else the minimum`() {
+        assertEquals(50.0, goalBarPercent(zone(min = 9000.0)), 1e-9)
+        assertEquals(150.0, goalBarPercent(zone(min = 1000.0, max = 3000.0)), 1e-9)
+    }
+
+    @Test
+    fun `a target goal is blue on its way and green once reached`() {
+        assertEquals(COLOR_ON_THE_WAY, goalColor(weight()))
+        assertEquals(COLOR_MET, goalColor(weight(status = "reached")))
+    }
+
+    @Test
+    fun `the colour of other goals follows min and max`() {
+        assertEquals(goalProgressColor(min = 9000.0, max = null, current = 4500.0), goalColor(zone(min = 9000.0)))
+        assertEquals(COLOR_OVER_MAX, goalColor(zone(min = 300.0, max = 600.0)))
+    }
+
+    @Test
+    fun `a target goal's hint is its projected arrival`() {
+        assertEquals("3 Mar – 20 Apr", targetHint(weight(earliest = "2027-03-03", latest = "2027-04-20")))
+        assertEquals("3 Mar", targetHint(weight(earliest = "2027-03-03", latest = "2027-03-03")))
+        assertEquals("from 3 Mar", targetHint(weight(earliest = "2027-03-03")))
+        assertEquals("target reached", targetHint(weight(status = "reached")))
+        assertEquals("", targetHint(weight()))
+        assertEquals("", targetHint(weight(earliest = "soon")))
+        assertEquals(
+            GoalHint(streak = null, tone = null, losing = "from 3 Mar"),
+            goalHint(weight(earliest = "2027-03-03")),
+        )
+    }
+
+    @Test
+    fun `a target goal shows one decimal above 100 too`() {
+        val point = java.text.DecimalFormatSymbols.getInstance().decimalSeparator
+        assertEquals("104${point}3 kg", goalValueText(weight(current = 104.34)))
+        assertEquals("82${point}0 kg", goalValueText(weight(current = 82.0)))
+        assertEquals("1 h 15 min", goalValueText(zone()))
+    }
+
+    @Test
+    fun `a target goal without data shows no value`() {
+        assertEquals("–", goalValueText(weight(current = 0.0, progress = null, status = "no_data")))
+    }
 }

@@ -76,6 +76,22 @@
   background: var(--white);
 }
 
+.target-field {
+  flex: 1;
+  min-width: 150px;
+}
+
+.target-field > input,
+.target-field select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid var(--neutral-l80);
+  border-radius: 4px;
+  font-size: 0.9rem;
+  background: var(--white);
+}
+
 /* Room for the input and the longest word of a trend's unit, "per month"; the unit wraps below that. */
 .min-field,
 .max-field {
@@ -175,6 +191,8 @@
   .metric-field select,
   .measure-field select,
   .input-with-unit input,
+  .target-field > input,
+  .target-field select,
   .window-field input {
     background: var(--neutral-l20);
     color: var(--white);

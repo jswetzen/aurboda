@@ -12,6 +12,8 @@ import { useId, useLayoutEffect, useRef } from 'preact/hooks'
 import { metricLabels } from '../utils/metricLabels'
 import { getDisplayUnit, type GoalField, isMissingBounds, toDisplayValue } from './goalEditing'
 import { MeasureGoalFields } from './MeasureGoalFields'
+import { type GoalDraft, isTargetGoal } from './targetGoalEdits'
+import { TargetGoalFields } from './TargetGoalFields'
 import { TrendGoalFields } from './TrendGoalFields'
 import { useGoalPreview } from './useGoalPreview'
 import { useMeasurableTypes } from './useMeasurableTypes'
@@ -200,12 +202,29 @@ export function SavedFields({ saving, children }: { saving: boolean; children: C
   )
 }
 
-export const GoalFields = ({ onEdit, ...target }: GoalFieldsProps) => (
-  <>
-    <GoalDefinitionFields goal={target.goal} onEdit={onEdit} />
-    <GoalTargetFields {...target} />
-  </>
-)
+type GoalDraftFieldsProps = Omit<GoalFieldsProps, 'goal' | 'onEdit'> & {
+  goal: GoalDraft
+  onEdit: (edit: (goal: GoalDraft) => GoalDraft) => void
+}
+
+export const GoalFields = ({ goal, onEdit, ...rest }: GoalDraftFieldsProps) => {
+  if (isTargetGoal(goal)) {
+    return (
+      <TargetGoalFields
+        goal={goal}
+        showErrors={rest.showErrors}
+        onEdit={(edit) => onEdit((g) => (isTargetGoal(g) ? edit(g) : g))}
+        onBlur={rest.onBlur}
+      />
+    )
+  }
+  return (
+    <>
+      <GoalDefinitionFields goal={goal} onEdit={(edit) => onEdit((g) => (isTargetGoal(g) ? g : edit(g)))} />
+      <GoalTargetFields goal={goal} {...rest} />
+    </>
+  )
+}
 
 /** Goes below the buttons: leaving a field shows an error, and it must not move the button being pressed. */
 export const GoalFormErrors = ({ errors }: { errors: (string | null | undefined)[] }) => (

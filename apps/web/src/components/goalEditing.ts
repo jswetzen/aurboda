@@ -6,7 +6,9 @@ import {
   type TrendGoal,
 } from '@aurboda/api-spec'
 
+import { localDateKey } from '../utils/chart-range'
 import { EMA_HALF_LIFE_DEFAULT } from '../utils/half-life'
+import { type GoalDraft, isTargetGoal, validateTarget } from './targetGoalEdits'
 
 export type GoalField = 'min' | 'max' | 'window'
 
@@ -36,18 +38,23 @@ export const fromDisplayValue = (metric: string, displayValue: string): number |
   return unit === 'sec' ? num * 60 : num
 }
 
-export const isMissingBounds = (goal: Goal): boolean => goal.min === undefined && goal.max === undefined
+export const isMissingBounds = (goal: GoalDraft): boolean => goal.min === undefined && goal.max === undefined
 
 export const isGoalWindow = (text: string): boolean => /^\d+[smhdwM]$/.test(text)
 
 /** What the goal measures, without ID and target; undefined while something it needs is missing. */
-export const goalDefinition = (goal: Goal): GoalPreviewBody | undefined => {
+export const goalDefinition = (goal: GoalDraft): GoalPreviewBody | undefined => {
   if (goal.goal_type === 'trend' ? !goal.pattern : !isGoalWindow(goal.window)) return undefined
+  if (goal.goal_type === 'trend') {
+    const { id: _id, max: _max, min: _min, target: _target, ...definition } = goal
+    return definition
+  }
   const { id: _id, max: _max, min: _min, ...definition } = goal
   return definition
 }
 
-export const validateGoal = (goal: Goal): string | null => {
+export const validateGoal = (goal: GoalDraft): string | null => {
+  if (isTargetGoal(goal)) return validateTarget(goal.target, localDateKey(new Date()))
   if (goal.goal_type === 'trend' && !goal.pattern) return 'Choose what to follow'
   if (isMissingBounds(goal)) {
     return 'At least one of Min or Max is required'
@@ -67,6 +74,8 @@ export const validateGoal = (goal: Goal): string | null => {
   return null
 }
 
+export const isValidGoal = (goal: GoalDraft): goal is Goal => validateGoal(goal) === null
+
 export const newMetricGoal = (id: string): MetricGoal => ({
   goal_type: 'metric',
   id,
@@ -85,7 +94,7 @@ export const newTrendGoal = (id: string): TrendGoal => ({
 })
 
 /** The goal with what was typed in one of its fields; an empty bound is none. */
-export const withFieldValue = (goal: Goal, field: GoalField, value: string): Goal => {
+export const withFieldValue = <T extends GoalDraft>(goal: T, field: GoalField, value: string): T => {
   if (field === 'window') return goal.goal_type === 'trend' ? goal : { ...goal, window: value }
   return {
     ...goal,
@@ -93,9 +102,16 @@ export const withFieldValue = (goal: Goal, field: GoalField, value: string): Goa
   }
 }
 
-export const sameGoal = (a: Goal, b: Goal): boolean => {
-  const [left, right] = [a, b] as unknown as Record<string, unknown>[]
+const sameFields = (a: object, b: object): boolean => {
+  const [left, right] = [a, b] as Record<string, unknown>[]
   return [...new Set([...Object.keys(left), ...Object.keys(right)])].every((key) => left[key] === right[key])
+}
+
+export const sameGoal = (a: GoalDraft, b: GoalDraft): boolean => {
+  if (!isTargetGoal(a) || !isTargetGoal(b)) return sameFields(a, b)
+  const { target: left, ...restA } = a
+  const { target: right, ...restB } = b
+  return sameFields(left, right) && sameFields(restA, restB)
 }
 
 /** Appends a goal, once: a retry of a save that did get through does not add it again. */

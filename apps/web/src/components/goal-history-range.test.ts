@@ -11,6 +11,21 @@ describe('rangeToQuery', () => {
   })
 })
 
+describe('a target goal', () => {
+  test('is asked for by day at every range', () => {
+    expect(rangeToQuery('1y', true)).toEqual({ bucket: 'day', lookback_days: 365 })
+    expect(rangeToQuery('30d', true)).toEqual({ bucket: 'day', lookback_days: 30 })
+  })
+
+  test('its summary has no days over', () => {
+    const summary = { days_below: 0, days_met: 2, days_over: 28, days_total: 30 }
+    expect(summaryText(summary, 'day', 'met', true)).toBe('On target 2 of 30 days · today so far: at target')
+    expect(summaryText(summary, 'day', 'over', true)).toBe(
+      'On target 2 of 30 days · today so far: not at target yet',
+    )
+  })
+})
+
 describe('parseRange', () => {
   test('known ranges pass through, anything else is 30d', () => {
     expect(parseRange('90d')).toBe('90d')
