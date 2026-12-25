@@ -250,6 +250,7 @@
     "GET /metrics",
     "GET /metrics/bucketed",
     "GET /metrics/custom",
+    "GET /metrics/implied-intake",
     "GET /metrics/{metric}",
     "GET /metrics/{metric}/measurements",
     "GET /nextcloud",

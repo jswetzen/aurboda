@@ -132,6 +132,7 @@ export const MCP_TWINS: Readonly<Record<string, readonly string[]>> = {
   get_generic_correlation: ['POST /correlations/generic'],
   get_goals: ['GET /goals/progress', 'GET /goals/streaks', 'GET /goals/{id}/history', 'POST /goals/preview'],
   get_hrv_activities_correlation: ['GET /correlations/hrv-activities'],
+  get_implied_intake: ['GET /metrics/implied-intake'],
   get_item_value_identity: ['GET /activity-types/{name}/item-values/identity'],
   get_journal_context: ['GET /journal-context'],
   get_latest_sleep: ['GET /latest-sleep'],
@@ -453,7 +454,7 @@ export const MCP_TWINS: Readonly<Record<string, readonly string[]>> = {
 }
 
 /** How many tools the backend registers; `mcp-twins.test.ts` holds it, since every assistant reads the whole list. */
-export const MCP_TOOL_COUNT = 369
+export const MCP_TOOL_COUNT = 370
 
 /** Tools with no REST twin, each with the reason. A parity gap names the issue that tracks it. */
 export const MCP_WITHOUT_TWIN: Readonly<Record<string, string>> = {

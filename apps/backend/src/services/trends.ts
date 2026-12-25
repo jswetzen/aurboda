@@ -768,6 +768,17 @@ const metricDisplayUnit = (
   return displayUnits[displayPeriod]
 }
 
+const missingDaysOf = (
+  input: GetTrendInput & { pattern: string },
+  customMetrics: CustomMetricDefinition[],
+): TrendMissingDays =>
+  input.missing_days ?? (getMetricAggregation(input.pattern, customMetrics) === 'sum' ? 'zero' : 'skip')
+
+const dailyTrendFields = (dailyValues?: TrendDailyValue[], outlierThreshold?: number) => ({
+  ...(dailyValues ? { daily_values: dailyValues } : {}),
+  ...(outlierThreshold === undefined ? {} : { outlier_threshold: outlierThreshold }),
+})
+
 const getMetricTrend = async (
   user: string,
   input: GetTrendInput & { pattern: string },
@@ -779,10 +790,7 @@ const getMetricTrend = async (
   const { pattern, source_type: sourceType } = input
   const customMetrics = input.custom_metrics ?? []
   const metricAggregation = input.aggregation ?? 'mean'
-  const missingDays: TrendMissingDays =
-    metricAggregation === 'count'
-      ? 'zero'
-      : (input.missing_days ?? (getMetricAggregation(pattern, customMetrics) === 'sum' ? 'zero' : 'skip'))
+  const missingDays = metricAggregation === 'count' ? 'zero' : missingDaysOf(input, customMetrics)
 
   const derivedFrom = metricDerivedFrom(pattern)
   const showsDays = metricAggregation === 'mean' && !derivedFrom
@@ -817,9 +825,7 @@ const getMetricTrend = async (
   return {
     aggregation: metricAggregation,
     current_value: currentValue,
-    ...(input.include_daily && metricAggregation === 'mean' && dailyValues
-      ? { daily_values: dailyValues }
-      : {}),
+    ...dailyTrendFields(showsDays && input.include_daily ? dailyValues : undefined, outlierThreshold),
     display_period: displayPeriod,
     display_unit: metricDisplayUnit(metricAggregation, getMetricUnit(pattern, customMetrics), displayPeriod),
     ...flaggedExclusion(flagged, { excluded_points: excludedPoints }),
@@ -827,7 +833,6 @@ const getMetricTrend = async (
     history,
     lookback_days: lookbackDays,
     missing_days: missingDays,
-    ...(outlierThreshold === undefined ? {} : { outlier_threshold: outlierThreshold }),
     pattern,
     source_type: sourceType,
   }

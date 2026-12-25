@@ -104,6 +104,7 @@ export const builtInMetricGroupOf: Record<
   hrv_sdnn: 'heart',
   hrv_sleep: 'heart',
   hydration: 'other',
+  implied_intake: 'activity',
   intensity_minutes: 'activity',
   lean_body_mass: 'body_composition',
   performance_condition: 'workout',

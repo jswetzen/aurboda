@@ -145,6 +145,7 @@ export const OPERATIONS_BY_SCOPE: Readonly<Partial<Record<TokenScope, readonly s
     'GET /metrics',
     'GET /metrics/bucketed',
     'GET /metrics/custom',
+    'GET /metrics/implied-intake',
     'GET /metrics/latest/{metric}',
     'GET /metrics/{metric}',
     'GET /metrics/{metric}/measurements',

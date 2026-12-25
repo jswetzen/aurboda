@@ -51,6 +51,7 @@ import { usePageTitle } from '../../utils/pageTitle'
 import { formatSourceLabel } from '../../utils/sourceLabel'
 import { FfmiSourcesSection } from './FfmiSources'
 import { metricHowTo } from './howTo'
+import { ImpliedIntakeSection } from './ImpliedIntake'
 import { DerivedMeasurementsSection, MeasurementsSection } from './Measurements'
 import './style.css'
 
@@ -678,6 +679,8 @@ function MetricPage({ metricName }: { metricName: string }) {
       ) : (
         <MeasurementsSection metric={metricName} unit={unit} aboveSettled={aboveSettled} />
       )}
+
+      <ImpliedIntakeSection metric={metricName} />
 
       <FfmiSourcesSection metric={metricName} formatSourceLabel={formatSourceLabel} />
 

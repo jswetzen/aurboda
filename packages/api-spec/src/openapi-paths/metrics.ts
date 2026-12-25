@@ -17,6 +17,11 @@ import {
 } from '../schemas/measurements.ts'
 import { metricListResponseSchema } from '../schemas/metric-list.ts'
 import {
+  impliedIntakeNote,
+  impliedIntakeQuerySchema,
+  impliedIntakeResponseSchema,
+} from '../schemas/implied-intake.ts'
+import {
   addCustomMetricBodySchema,
   bulkMetricsBodySchema,
   bulkMetricsResponseSchema,
@@ -224,6 +229,22 @@ export const paths: ZodOpenApiPathsObject = {
       },
       security: [{ bearerAuth: [] }],
       summary: 'Update custom metric',
+      tags: ['Metrics'],
+    },
+  },
+  '/metrics/implied-intake': {
+    get: {
+      description: impliedIntakeNote,
+      requestParams: { query: impliedIntakeQuerySchema },
+      responses: {
+        200: {
+          content: { 'application/json': { schema: impliedIntakeResponseSchema } },
+          description: 'The estimate, or why there is none in `missing`',
+        },
+        400: errorResponse('Invalid query, or a date in the future'),
+      },
+      security: [{ bearerAuth: [] }],
+      summary: 'Estimate calorie intake',
       tags: ['Metrics'],
     },
   },

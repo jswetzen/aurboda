@@ -363,6 +363,8 @@ import {
   defaultHealthConnectStreamAlertDeps,
   raiseHealthConnectStreamAlerts,
 } from './services/health-connect-stream-alerts.ts'
+import { defaultImpliedIntakeMetricsDeps } from './services/implied-intake/deps.ts'
+import { refreshImpliedIntakeMetric } from './services/implied-intake/refresh.ts'
 import { createInvitationAuth, readInvitationsCancelledAt } from './services/invitation.ts'
 import { createJoinedChallengeDeps, readRemoteHost } from './services/joined-challenge.ts'
 import { fetchLinkCard } from './services/link-cards/fetch-card.ts'
@@ -1785,6 +1787,7 @@ const main = async () => {
     try {
       const strengthScoreMetricsDeps = defaultStrengthScoreMetricsDeps()
       const ffmiMetricsDeps = defaultFfmiMetricsDeps()
+      const impliedIntakeMetricsDeps = defaultImpliedIntakeMetricsDeps()
       const fitnessScoreMetricDeps = defaultFitnessScoreMetricDeps()
       const workoutEffortsDeps = defaultWorkoutEffortsDeps()
       const challengeUpdatesDeps = createChallengeUpdatesDeps(challengeThreadDeps)
@@ -1805,6 +1808,10 @@ const main = async () => {
           {
             label: 'Workout effort metrics',
             refresh: (user) => refreshWorkoutEfforts(user, workoutEffortsDeps),
+          },
+          {
+            label: 'Estimated intake metric',
+            refresh: (user) => refreshImpliedIntakeMetric(user, impliedIntakeMetricsDeps),
           },
           {
             label: 'Fitness score metric',
