@@ -1,6 +1,7 @@
 import {
   ffmiMetrics,
   fitnessScoreMetrics,
+  impliedIntakeMetrics,
   strengthScoreMetrics,
   weatherMetrics,
   workoutEffortMetrics,
@@ -29,6 +30,7 @@ const EXCLUDED_METRICS = new Set<string>([
   // Computed once a day, a single point in any activity window.
   ...strengthScoreMetrics,
   ...ffmiMetrics,
+  ...impliedIntakeMetrics,
   ...fitnessScoreMetrics,
 ])
 

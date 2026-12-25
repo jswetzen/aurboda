@@ -82,6 +82,7 @@ import { registerFeedImageTools } from './mcp/feed-image-tools.ts'
 import { registerFeedTools } from './mcp/feed-tools.ts'
 import { registerFoodItemTools } from './mcp/food-item-tools.ts'
 import { registerHealthBridgeTools } from './mcp/health-bridge-tools.ts'
+import { registerImpliedIntakeTools } from './mcp/implied-intake-tools.ts'
 import { registerImportTools } from './mcp/import-tools.ts'
 import { registerLocationTools } from './mcp/location-tools.ts'
 import { registerMealTools } from './mcp/meal-tools.ts'
@@ -294,6 +295,7 @@ const createMcpServer = (user: string, deps: McpDeps = {}): McpServer => {
   registerCorrelationTools(server, user, deps.sync)
   registerTrainingLoadTools(server, user)
   registerTrendTools(server, user)
+  registerImpliedIntakeTools(server, user)
   registerChartTools(server, user)
   registerNoteTools(server, user)
   registerNoteAttachmentTools(server, user, { uploadLimiter: accountUploadLimiter })

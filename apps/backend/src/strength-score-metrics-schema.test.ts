@@ -4,6 +4,7 @@ import {
   ffmiMetrics,
   fitnessScoreMetrics,
   getMetricAggregation,
+  impliedIntakeMetrics,
   isComputedMetric,
   isValidMetric,
   metricBetterDirections,
@@ -41,8 +42,13 @@ describe('strength score metrics', () => {
     expect(metricLabels.strength_score_chest).toBe('Strength Score (Chest)')
   })
 
-  test('are computed, as only they, the fat-free mass index and the fitness score metrics are', () => {
-    expect(computedMetrics).toEqual([...strengthScoreMetrics, ...ffmiMetrics, ...fitnessScoreMetrics])
+  test('are computed, as only they, the fat-free mass index, the estimated intake and the fitness score metrics are', () => {
+    expect(computedMetrics).toEqual([
+      ...strengthScoreMetrics,
+      ...ffmiMetrics,
+      ...impliedIntakeMetrics,
+      ...fitnessScoreMetrics,
+    ])
     for (const metric of strengthScoreMetrics) expect(isComputedMetric(metric)).toBe(true)
     expect(isComputedMetric('weight')).toBe(false)
     expect(isComputedMetric('training_impulse')).toBe(false)
@@ -72,6 +78,23 @@ describe('fat-free mass index metrics', () => {
       expect(isComputedMetric(metric)).toBe(true)
       expect(isHealthConnectSyncableMetric(metric)).toBe(false)
     }
+  })
+})
+
+describe('estimated intake metric', () => {
+  test('is a built-in level metric in kcal with a label, no better direction and a dashboard entry', () => {
+    expect(impliedIntakeMetrics).toEqual(['implied_intake'])
+    expect(isValidMetric('implied_intake')).toBe(true)
+    expect(metricUnits.implied_intake).toBe('kcal')
+    expect(metricLabels.implied_intake).toBe('Estimated Intake')
+    expect(metricBetterDirections.implied_intake).toBeUndefined()
+    expect(getMetricAggregation('implied_intake')).toBe('avg')
+    expect(builtinDashboardMetrics).toContain('implied_intake')
+  })
+
+  test('is computed and never synced to Health Connect', () => {
+    expect(isComputedMetric('implied_intake')).toBe(true)
+    expect(isHealthConnectSyncableMetric('implied_intake')).toBe(false)
   })
 })
 

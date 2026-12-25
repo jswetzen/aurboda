@@ -39,6 +39,7 @@ import { formatSourceLabel } from '../../utils/sourceLabel'
 import { formatDateTime } from '../EntityDetail/format-utils'
 import { FfmiSourcesSection } from './FfmiSources'
 import { metricHowTo } from './howTo'
+import { ImpliedIntakeSection } from './ImpliedIntake'
 import './style.css'
 
 const LOOKBACK_OPTIONS = [
@@ -623,6 +624,8 @@ export function MetricMeta() {
           </>
         )}
       </section>
+
+      <ImpliedIntakeSection metric={metricName} />
 
       <FfmiSourcesSection metric={metricName} formatSourceLabel={formatSourceLabel} />
 
