@@ -92,6 +92,15 @@ export const journalFiltersWarning = ({
   return what ? `Visitors of a shared board with this chart will see ${what}.` : undefined
 }
 
+export const showsDaily = (widget: DashboardWidget): boolean =>
+  widget.type === 'trend_chart' && widget.config.show_daily === true
+
+/** The widget as saved to a board: without its daily averages where visitors would get them unasked. */
+export const withDailyForVisitors = (widget: DashboardWidget, allowed: boolean): DashboardWidget =>
+  widget.type === 'trend_chart' && widget.config.show_daily && !allowed
+    ? { ...widget, config: { ...widget.config, show_daily: false } }
+    : widget
+
 const chartWidgetBreakdownFields = (widget: DashboardWidget): string[] =>
   widget.type === 'trend_chart' || widget.type === 'bar_chart' ? (widget.config.breakdown_fields ?? []) : []
 

@@ -31,6 +31,7 @@ import {
 } from '../../state/api'
 import { TREND_COLORS } from '../../theme'
 import { buildChartUrl } from '../../utils/chart-url'
+import { halfLifeDefault } from '../../utils/half-life'
 import { measurementText } from '../../utils/measurement'
 import {
   METRIC_BETTER_OPTIONS,
@@ -515,10 +516,12 @@ const useMetricTrend = (
   customMetrics: CustomMetricDefinition[] | undefined,
   lookback: number,
 ) => {
+  const aggregation = trendAggregationOf(metric, customMetrics)
   const params: FetchTrendParams = {
-    aggregation: trendAggregationOf(metric, customMetrics),
+    aggregation,
     display_period: 'daily',
-    half_life_days: 15,
+    half_life_days: halfLifeDefault({ pattern: metric, source_type: 'metric' }),
+    include_daily: aggregation === 'mean',
     lookback_days: lookback,
     pattern: metric,
     source_type: 'metric',
@@ -583,7 +586,11 @@ function TrendSection({
             <span class="metric-meta-trend-unit">{trend.display_unit || unit}</span>
           </div>
           <a href={chartHref} style={{ display: 'block' }}>
-            <MiniTrendChart data={trend.history} color={TREND_COLORS.metric} />
+            <MiniTrendChart
+              data={trend.history}
+              dailyValues={trend.daily_values}
+              color={TREND_COLORS.metric}
+            />
           </a>
         </>
       )}

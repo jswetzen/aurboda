@@ -83,7 +83,7 @@ export const calculateDerivedMetricTrend = async (
   tz: string,
   anchorDay?: string,
   flagged: FlaggedWindow[] = [],
-): Promise<{ currentValue: number; history: TrendHistoryPoint[] }> => {
+): Promise<{ currentValue: number; dailyValues?: undefined; history: TrendHistoryPoint[] }> => {
   const source = metricDerivedFrom(metric) ?? metric
   const multiplier = aggregation === 'mean' ? 1 : displayPeriodMultipliers[displayPeriod]
   const lookback = Math.ceil(lookbackDays)

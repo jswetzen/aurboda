@@ -8,13 +8,15 @@ The Trends page lets you configure and save multiple trend cards. Trends also ap
 
 EMA is a weighted average where recent data counts more than old data. The **half-life** controls how quickly old data fades:
 
-| Half-life   | Label      | Behavior                                                                                       |
-| ----------- | ---------- | ---------------------------------------------------------------------------------------------- |
-| **7 days**  | Quick      | Responds fast to changes. A week of new behavior dominates. Good for daily habits like coffee. |
-| **15 days** | Responsive | Balanced default. Smooths out noise but reflects changes within ~2 weeks.                      |
-| **30 days** | Stable     | Very smooth line. Short-term spikes are flattened. Good for slow-moving things like weight.    |
+| Half-life   | Label      | Behavior                                                                                                                   |
+| ----------- | ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **7 days**  | Quick      | Responds fast to changes. A week of new behavior dominates. Good for daily habits like coffee, and the default for weight. |
+| **15 days** | Responsive | Balanced default. Smooths out noise but reflects changes within ~2 weeks.                                                  |
+| **30 days** | Stable     | Very smooth line. Short-term spikes are flattened. Good for slow-moving things.                                            |
 
 After one half-life, old data has 50% weight. After two half-lives, 25%. After three, 12.5%. So a 15-day half-life means data from 45 days ago has essentially no influence.
+
+A line lags the data by about 1.44 half-lives: 10 days at 7, 22 at 15, 43 at 30. The `weight` metric therefore defaults to **7 days** wherever no half-life is set (REST, MCP, dashboard widgets, the Chart Explorer and the metric page), which follows a gain or loss within about a week and a half while still hiding the day-to-day water noise. A saved chart or goal keeps the half-life it was saved with.
 
 ### Where a trend starts
 
@@ -58,6 +60,12 @@ A metric trend leaves out the samples inside activities flagged `exclude_from_ba
 #### Metrics worked out when they are read
 
 The time in heart-rate zones (`hr_zone_<n>_sec`) and HRV by context (`hrv_sleep`, `hrv_activity`, `hrv_awake`) have no measurements of their own, but have a trend like any other metric. Each day's value is worked out from the metric behind them: a zone's seconds from that day's heart rate and your zones (**Count** counts the heart-rate samples), HRV by context from the `hrv_rmssd` samples taken during sleep, during activities or in neither. A zero-filled trend, and "All time", start at the first sample of the metric behind them. The Chart Explorer's bars show them too, in every bucket size.
+
+#### Daily averages and outliers
+
+A metric's **Average** trend can show what it smooths. **Daily averages** draws each measured day's unsmoothed average as a faint dot behind the line, and hovering a day shows both values. Several weigh-ins in a day are averaged, not reduced to the lowest. The Chart Explorer and the metric page show the dots by default; a dashboard trend widget shows them with `show_daily`. On a shared board that gives visitors the daily averages as well as the trend, so it is off unless set, and saving a chart with dots to a shared board asks first. In the API and `get_trend`, `include_daily` adds them as `daily_values`.
+
+**Ignore outliers beyond** (`outlier_threshold`, in the metric's unit, off by default) leaves a day out of the trend when its average is further than that from the median of the measured days among the 7 before it: with 2 on weight, a guest on the scale does not move the line. The day is still a dot, a hollow one, unless it lies outside the chart's range. A day with fewer than 3 measured days in those 7 is always kept, so a metric measured less often than that is not filtered. The median counts the left-out days, so a lasting change is held for a few days and then followed. It applies only to averages that skip missing days (levels), and trend goals do not use it. Metrics [worked out when they are read](#metrics-worked-out-when-they-are-read) have neither.
 
 Before Count was real for metrics, a metric trend saved with **Count** rendered as **Average** (and the Chart page saved Count by default). Existing metric trend goals and dashboard trend widgets saved as Count were therefore rewritten to Average by a one-off migration, so they keep showing what they showed before.
 
@@ -136,7 +144,7 @@ Every tag's overview page (`/tag/:tagKey`) shows a trend section with a mini cha
 
 ### Metric Meta Pages
 
-Every metric's overview page (`/metric/:metricName`) starts with a trend section with a mini chart of that metric's smoothed value. Uses a 15-day half-life and daily display by default, with an adjustable lookback period. Below it are, for a [catalogue](metric-catalog.md#how-to-measure) metric that has them, how to measure it with links to more, and [all the metric's measurements](metric-types.md#finding-one-measurement).
+Every metric's overview page (`/metric/:metricName`) starts with a trend section with a mini chart of that metric's smoothed value. Uses a 15-day half-life (7 for weight) and daily display by default, with an adjustable lookback period; an averaged metric shows its [daily averages](#daily-averages-and-outliers) as dots. Below it are, for a [catalogue](metric-catalog.md#how-to-measure) metric that has them, how to measure it with links to more, and [all the metric's measurements](metric-types.md#finding-one-measurement).
 
 ### Screentime Category Detail
 

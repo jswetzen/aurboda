@@ -9,7 +9,12 @@ import { z } from 'zod'
 
 import { activityMeasureSchema } from './activity-measures.ts'
 import { chartLookbackAllTimeNote, PEOPLE_BREAKDOWN_NOTE } from './chart-data.ts'
-import { baseResponseSchema, dataFieldPathSchema, timeWeightedAveragesNote } from './common.ts'
+import {
+  baseResponseSchema,
+  dataFieldPathSchema,
+  queryBooleanSchema,
+  timeWeightedAveragesNote,
+} from './common.ts'
 import { flaggedExclusionSchema, includeFlaggedBodySchema, includeFlaggedSchema } from './flagged-windows.ts'
 import { JOURNAL_BREAKDOWN_NOTE, journalChartFilterShape } from './journal-chart.ts'
 import { ianaTimezoneSchema } from './timezone.ts'
@@ -66,6 +71,12 @@ export const halfLifePresets = {
   stable: 30,
 } as const
 
+/** Default half-life (days) of a trend: quick for weight, whose day-to-day noise is water, responsive for the rest. */
+export const defaultTrendHalfLifeDays = (source: { pattern?: string; source_type?: string }): number =>
+  source.source_type === 'metric' && source.pattern === 'weight'
+    ? halfLifePresets.quick
+    : halfLifePresets.responsive
+
 /** Default half-life (days) of a list-item measure's decaying-best trend. */
 export const measureTrendHalfLifeDays = 120
 
@@ -84,6 +95,15 @@ export const trendMeasureShape = {
       'For activity_type sources: trend the decaying best of this list-item measure instead of a rate',
   }),
 }
+
+export const trendOutlierThresholdSchema = z.number().positive().meta({
+  description:
+    "Metric averages that skip missing days (levels such as weight): leave a day out of the trend when its average is more than this, in the metric's unit, from the median of the 7 days before it. A day with fewer than 3 measured days in those 7 is always kept, and a lasting change is followed once it makes up most of them. Off when absent; ignored for other trends",
+  example: 2,
+})
+
+const TREND_INCLUDE_DAILY =
+  'Metric averages: also answer daily_values, the average of each measured day, unsmoothed'
 
 const TREND_INCLUDE_FLAGGED =
   'Metric trends: keep the samples inside activities flagged exclude_from_baseline, which are left out by default (a day left without samples is then skipped, not counted as zero). Trends of the heart-rate zones always keep them'
@@ -104,9 +124,9 @@ export const getTrendQuerySchema = z
     display_period: trendDisplayPeriodSchema
       .default('monthly')
       .meta({ description: 'Period to normalize the rate to (daily, weekly, monthly)' }),
-    half_life_days: halfLifeDaysSchema.default(15).meta({
+    half_life_days: halfLifeDaysSchema.optional().meta({
       description:
-        'Half-life in days. EMA: 7 (quick), 15 (responsive), 30 (stable); a measure trend decays slower, and the UI uses 120 for one',
+        'Half-life in days. EMA: 7 (quick, the default for the weight metric), 15 (responsive, the default otherwise), 30 (stable); a measure trend decays slower, and the UI uses 120 for one',
     }),
     lookback_days: z
       .number()
@@ -135,8 +155,10 @@ export const getTrendQuerySchema = z
       .meta({
         description: `Data fields to break down by (for activity_type source). Produces per-series EMA histories. ${PEOPLE_BREAKDOWN_NOTE} ${JOURNAL_BREAKDOWN_NOTE}`,
       }),
+    include_daily: z.boolean().optional().meta({ description: TREND_INCLUDE_DAILY }),
     include_flagged: includeFlaggedBodySchema.meta({ description: TREND_INCLUDE_FLAGGED }),
     missing_days: trendMissingDaysSchema.optional(),
+    outlier_threshold: trendOutlierThresholdSchema.optional(),
     tz: trendTzSchema,
     ...trendMeasureShape,
     ...journalChartFilterShape,
@@ -154,6 +176,19 @@ export const trendHistoryPointSchema = z
 
 export type TrendHistoryPoint = z.infer<typeof trendHistoryPointSchema>
 
+export const trendDailyValueSchema = z
+  .object({
+    date: z.string().meta({ description: 'Date in YYYY-MM-DD format' }),
+    outlier: z
+      .literal(true)
+      .optional()
+      .meta({ description: 'Set when outlier_threshold left the day out of the trend' }),
+    value: z.number().meta({ description: "Average of the day's samples" }),
+  })
+  .meta({ id: 'TrendDailyValue' })
+
+export type TrendDailyValue = z.infer<typeof trendDailyValueSchema>
+
 export const trendResultSchema = z
   .object({
     aggregation: z.enum(['count', 'sum', 'mean', 'max']).meta({
@@ -161,6 +196,9 @@ export const trendResultSchema = z
         'Aggregation method used. count: occurrences / samples per period; max: the decaying best of a measure',
     }),
     current_value: z.number().meta({ description: 'Current trend value' }),
+    daily_values: z.array(trendDailyValueSchema).optional().meta({
+      description: 'With include_daily: the unsmoothed average of each measured day (metric averages only)',
+    }),
     display_period: trendDisplayPeriodSchema.meta({ description: 'Period the value is normalized to' }),
     display_unit: z.string().meta({ description: 'Human-readable unit (e.g., "per month")' }),
     flagged_exclusion: flaggedExclusionSchema.optional(),
@@ -181,6 +219,9 @@ export const trendResultSchema = z
     missing_days: trendMissingDaysSchema
       .optional()
       .meta({ description: 'How days without samples were treated (metric source only)' }),
+    outlier_threshold: trendOutlierThresholdSchema.optional().meta({
+      description: "The outlier threshold applied, in the metric's unit; absent when none was",
+    }),
     pattern: z.string().meta({ description: 'Pattern used for matching' }),
     source_type: trendSourceTypeSchema.meta({ description: 'Source type queried' }),
     ...trendMeasureShape,
@@ -213,7 +254,10 @@ export const trendQuerySchema = z
         message: `The half-life must be in whole days, at most ${MAX_HALF_LIFE_DAYS}`,
       })
       .optional()
-      .meta({ description: `EMA half-life in whole days, at most ${MAX_HALF_LIFE_DAYS}`, example: '15' }),
+      .meta({
+        description: `EMA half-life in whole days, at most ${MAX_HALF_LIFE_DAYS}; defaults to 7 for the weight metric and 15 otherwise`,
+        example: '15',
+      }),
     lookback_days: z
       .string()
       .optional()
@@ -239,8 +283,16 @@ export const trendQuerySchema = z
       .meta({
         description: `Comma-separated data fields to break down by. ${PEOPLE_BREAKDOWN_NOTE} ${JOURNAL_BREAKDOWN_NOTE}`,
       }),
+    include_daily: queryBooleanSchema.optional().meta({ description: TREND_INCLUDE_DAILY }),
     include_flagged: includeFlaggedSchema.meta({ description: TREND_INCLUDE_FLAGGED }),
     missing_days: trendMissingDaysSchema.optional(),
+    outlier_threshold: z
+      .string()
+      .refine((v) => trendOutlierThresholdSchema.safeParse(v.trim() ? Number(v) : undefined).success, {
+        message: 'outlier_threshold must be a positive number',
+      })
+      .optional()
+      .meta({ description: trendOutlierThresholdSchema.meta()?.description, example: '2' }),
     tz: trendTzSchema,
     ...trendMeasureShape,
     ...journalChartFilterShape,

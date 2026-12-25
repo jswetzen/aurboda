@@ -307,10 +307,12 @@ const resolveTrendChart = async (
     display_period: config.display_period ?? 'monthly',
     filter_field: config.filter_field,
     filter_value: config.filter_value,
-    half_life_days: config.half_life_days ?? 15,
+    half_life_days: config.half_life_days,
+    include_daily: config.show_daily,
     lookback_days: trendLookbackDays(options, config, tz),
     measure: config.measure,
     missing_days: config.missing_days,
+    outlier_threshold: config.outlier_threshold,
     pattern: config.pattern,
     source_type: config.source_type,
     tz,
@@ -341,7 +343,11 @@ const resolveTrendChart = async (
   }
 
   return {
-    data: { current_value: result.current_value, history: result.history },
+    data: {
+      current_value: result.current_value,
+      ...(result.daily_values ? { daily_values: result.daily_values } : {}),
+      history: result.history,
+    },
     type: 'trend_chart',
   }
 }

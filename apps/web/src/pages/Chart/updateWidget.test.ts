@@ -10,7 +10,9 @@ import {
   journalFiltersWarning,
   parseChartOrigin,
   replaceWidgetInConfig,
+  showsDaily,
   unmaskedNamesWarning,
+  withDailyForVisitors,
 } from './updateWidget'
 
 const trendWidget = (id: string, title?: string): DashboardWidget => ({
@@ -222,5 +224,23 @@ describe('journalFiltersWarning', () => {
       journalFiltersWarning({ journal_q: '  ', journal_tags: ' , ', source_type: 'journal' }),
     ).toBeUndefined()
     expect(journalFiltersWarning({ journal_q: 'sea', source_type: 'activity_type' })).toBeUndefined()
+  })
+})
+
+describe('withDailyForVisitors', () => {
+  const weight = (show_daily?: boolean): DashboardWidget => ({
+    config: { pattern: 'weight', show_daily, source_type: 'metric' },
+    id: 'w',
+    type: 'trend_chart',
+  })
+
+  test('drops the daily averages unless allowed', () => {
+    expect(showsDaily(withDailyForVisitors(weight(true), false))).toBe(false)
+    expect(showsDaily(withDailyForVisitors(weight(true), true))).toBe(true)
+  })
+
+  test('leaves a chart without them alone', () => {
+    const widget = weight()
+    expect(withDailyForVisitors(widget, false)).toBe(widget)
   })
 })

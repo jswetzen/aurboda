@@ -6,6 +6,16 @@ import { buildChartUrl, sessionScatterHref } from './chart-url'
 const params = (url: string) => new URLSearchParams(url.split('?')[1])
 
 describe('buildChartUrl', () => {
+  test('carries the daily dots, off included, and the outlier threshold of a metric trend only', () => {
+    const base = { chart_type: 'trend' as const, outlier_threshold: 2, pattern: 'weight', show_daily: false }
+    const metric = params(buildChartUrl({ ...base, source_type: 'metric' }))
+    expect(metric.get('show_daily')).toBe('false')
+    expect(metric.get('outlier_threshold')).toBe('2')
+    const activity = params(buildChartUrl({ ...base, source_type: 'activity_type' }))
+    expect(activity.has('show_daily')).toBe(false)
+    expect(activity.has('outlier_threshold')).toBe(false)
+  })
+
   test('serializes core trend params', () => {
     const p = params(
       buildChartUrl({

@@ -25,7 +25,7 @@ import { placesSummaryNightsSchema, placesSummarySchema } from './locations.ts'
 import { fitnessScorecardWidgetDataSchema } from './scorecard.ts'
 import { publicExerciseListItemSchema } from './shared-exercises.ts'
 import { latestSleepSchema, sleepDebtSchema } from './sleep.ts'
-import { trendHistoryPointSchema } from './trends.ts'
+import { trendDailyValueSchema, trendHistoryPointSchema } from './trends.ts'
 
 export const dashboardVisibilitySchema = z.enum(['private', 'unlisted', 'public']).meta({
   description:
@@ -189,6 +189,10 @@ export const trendChartDataSchema = z
       .optional()
       .meta({ description: 'Distinct series names when broken down' }),
     current_value: z.number().meta({ description: 'Current trend value' }),
+    daily_values: z
+      .array(trendDailyValueSchema)
+      .optional()
+      .meta({ description: "With the chart's show_daily: the unsmoothed average of each measured day" }),
     history: z.array(trendHistoryPointSchema).meta({ description: 'Historical trend values' }),
   })
   .meta({ id: 'TrendChartData' })

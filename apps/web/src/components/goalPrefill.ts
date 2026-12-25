@@ -13,7 +13,7 @@ import {
   validMetrics,
 } from '@aurboda/api-spec'
 
-import { EMA_HALF_LIFE_DEFAULT, MEASURE_HALF_LIFE_DEFAULT, parseHalfLife } from '../utils/half-life'
+import { halfLifeDefault, parseHalfLife } from '../utils/half-life'
 import { defaultAggregation } from '../utils/measures'
 import { isGoalWindow } from './goalEditing'
 
@@ -92,10 +92,7 @@ const trendGoalFromQuery = (query: Record<string, string>, id: string): TrendGoa
         : 'monthly',
     ...filter,
     goal_type: 'trend',
-    half_life_days: parseHalfLife(
-      query.half_life_days,
-      measure ? MEASURE_HALF_LIFE_DEFAULT : EMA_HALF_LIFE_DEFAULT,
-    ),
+    half_life_days: parseHalfLife(query.half_life_days, halfLifeDefault({ measure, pattern, source_type })),
     id,
     ...(measure ? { measure } : {}),
     pattern,

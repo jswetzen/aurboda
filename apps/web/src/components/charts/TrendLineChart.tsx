@@ -1,6 +1,9 @@
+import type { TrendDailyValue } from '@aurboda/api-spec'
+
 import * as d3 from 'd3'
 import { useEffect, useRef } from 'preact/hooks'
 
+import { dailyDots, trendValueDomain } from './daily-dots'
 import { renderTimeAxis, renderYearBreaks, type TimeAxisLayout, timeAxisLayout } from './time-axis'
 import './TrendLineChart.css'
 import { useMeasuredWidth } from './useMeasuredWidth'
@@ -14,6 +17,8 @@ export interface LineSeriesData {
 export interface TrendLineChartProps {
   /** Data points to render — must have at least 2 entries. */
   data: { date: string; value: number }[]
+  /** Unsmoothed daily averages, drawn as faint dots behind the line; hollow when left out of it as an outlier. */
+  dailyValues?: TrendDailyValue[]
   color: string
   /** Chart height in pixels (default 200). */
   height?: number
@@ -145,6 +150,27 @@ function renderDots(
     .attr('fill', color)
 }
 
+function renderDailyDots(
+  g: d3.Selection<SVGGElement, unknown, null, undefined>,
+  dailyValues: TrendDailyValue[],
+  x: d3.ScaleTime<number, number>,
+  y: d3.ScaleLinear<number, number>,
+  color: string,
+  compact: boolean,
+) {
+  g.selectAll('.daily-dot')
+    .data(dailyDots(dailyValues, x.domain() as [Date, Date], y.domain() as [number, number]))
+    .join('circle')
+    .attr('class', 'daily-dot')
+    .attr('cx', (d) => x(d.date))
+    .attr('cy', (d) => y(d.value))
+    .attr('r', compact ? 1.5 : 2.5)
+    .attr('fill', (d) => (d.outlier ? 'none' : color))
+    .attr('fill-opacity', 0.55)
+    .attr('stroke', (d) => (d.outlier ? color : 'none'))
+    .attr('stroke-opacity', 0.7)
+}
+
 function renderMultiSeries(
   g: d3.Selection<SVGGElement, unknown, null, undefined>,
   series: LineSeriesData[],
@@ -215,6 +241,7 @@ function attachTooltip(
   tooltip: HTMLDivElement,
   margin: { top: number; left: number },
   tooltipFormat: (date: Date) => string,
+  measuredByTime: ReadonlyMap<number, number>,
 ) {
   const crosshair = g
     .append('line')
@@ -258,7 +285,10 @@ function attachTooltip(
       highlightDot.attr('cx', cx).attr('cy', cy).style('display', null)
 
       const dateLabel = tooltipFormat(nearest.date)
-      tooltip.textContent = `${dateLabel}: ${formatValue(nearest.value)}`
+      const measured = measuredByTime.get(nearest.date.getTime())
+      tooltip.textContent = `${dateLabel}: ${formatValue(nearest.value)}${
+        measured === undefined ? '' : ` (day: ${formatValue(measured)})`
+      }`
       tooltip.style.display = 'block'
 
       const containerRect = container.getBoundingClientRect()
@@ -377,6 +407,7 @@ function attachMultiSeriesTooltip(
 function renderSingleSeries(
   svg: d3.Selection<SVGSVGElement, unknown, null, undefined>,
   data: { date: string; value: number }[],
+  dailyValues: TrendDailyValue[],
   color: string,
   innerWidth: number,
   innerHeight: number,
@@ -392,22 +423,15 @@ function renderSingleSeries(
 
   const x = d3.scaleTime().domain(dateDomain).range([0, innerWidth])
 
-  const yExtent = d3.extent(parsedData, (d) => d.value) as [number, number]
-  const yRange = yExtent[1] - yExtent[0]
-  const yPadding = yRange * 0.1 || 1
-  const yMin = yExtent[0] >= 0 ? Math.max(0, yExtent[0] - yPadding) : yExtent[0] - yPadding
-  const y = d3
-    .scaleLinear()
-    .domain([yMin, yExtent[1] + yPadding])
-    .nice()
-    .range([innerHeight, 0])
+  const y = d3.scaleLinear().domain(trendValueDomain(data, dailyValues)).nice().range([innerHeight, 0])
 
   const g = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`)
 
   if (!compact) renderGrid(g, y, innerWidth)
   renderYearBreaks(g, x, innerHeight, axis)
+  renderDailyDots(g, dailyValues, x, y, color, compact)
   renderAreaAndLine(g, parsedData, x, y, innerHeight, color)
-  if (!compact) renderDots(g, parsedData, x, y, color)
+  if (!compact && dailyValues.length === 0) renderDots(g, parsedData, x, y, color)
   renderAxes(g, x, y, innerHeight, axis)
 
   if (!compact && tooltip) {
@@ -423,12 +447,16 @@ function renderSingleSeries(
       tooltip,
       margin,
       buildTooltipFormat(dateDomain),
+      new Map(dailyValues.map((d) => [Date.parse(d.date), d.value])),
     )
   }
 }
 
+const NO_DAILY_VALUES: TrendDailyValue[] = []
+
 export function TrendLineChart({
   data,
+  dailyValues = NO_DAILY_VALUES,
   color,
   height = 200,
   width,
@@ -507,6 +535,7 @@ export function TrendLineChart({
       renderSingleSeries(
         svg,
         data,
+        dailyValues,
         color,
         innerWidth,
         innerHeight,
@@ -520,6 +549,7 @@ export function TrendLineChart({
     }
   }, [
     data,
+    dailyValues,
     color,
     height,
     width,
