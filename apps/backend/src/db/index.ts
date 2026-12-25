@@ -162,6 +162,8 @@ export { type FfmiInputAggregates, getFfmiInputAggregates } from './ffmi-inputs.
 
 export { getMetricChangeAggregates, type MetricChangeAggregate } from './metric-change-aggregates.ts'
 
+export { getSampleRangeAggregate, type SampleRangeAggregate } from './sample-range-aggregate.ts'
+
 export {
   type ChangeAggregate,
   getStrengthScoreInputAggregates,

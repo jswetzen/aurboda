@@ -1,4 +1,10 @@
-import { ffmiMetrics, fitnessScoreMetrics, strengthScoreMetrics, weatherMetrics } from '@aurboda/api-spec'
+import {
+  ffmiMetrics,
+  fitnessScoreMetrics,
+  impliedIntakeMetrics,
+  strengthScoreMetrics,
+  weatherMetrics,
+} from '@aurboda/api-spec'
 import { describe, expect, test } from 'vitest'
 
 import { isChartedActivityMetric } from './activityChartMetrics'
@@ -25,7 +31,7 @@ describe('isChartedActivityMetric', () => {
     },
   )
 
-  test.each([...strengthScoreMetrics, ...ffmiMetrics, ...fitnessScoreMetrics])(
+  test.each([...strengthScoreMetrics, ...ffmiMetrics, ...impliedIntakeMetrics, ...fitnessScoreMetrics])(
     'leaves out the daily computed metric %s',
     (metric) => {
       expect(isChartedActivityMetric(metric)).toBe(false)

@@ -10,7 +10,7 @@ import {
   type TrendGoal,
 } from '@aurboda/api-spec'
 
-import { EMA_HALF_LIFE_DEFAULT, MEASURE_HALF_LIFE_DEFAULT } from '../utils/half-life'
+import { halfLifeDefault } from '../utils/half-life'
 import { defaultAggregation } from '../utils/measures'
 
 type TrendAggregation = NonNullable<TrendGoal['aggregation']>
@@ -91,10 +91,7 @@ const trendGoalFromQuery = (query: Record<string, string>, id: string): TrendGoa
         : 'monthly',
     ...filter,
     goal_type: 'trend',
-    half_life_days: parseHalfLife(
-      query.half_life_days,
-      measure ? MEASURE_HALF_LIFE_DEFAULT : EMA_HALF_LIFE_DEFAULT,
-    ),
+    half_life_days: parseHalfLife(query.half_life_days, halfLifeDefault({ measure, pattern, source_type })),
     id,
     ...(measure ? { measure } : {}),
     pattern,

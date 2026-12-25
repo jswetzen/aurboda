@@ -7,7 +7,9 @@ import {
   aggregationOptions,
   EMA_HALF_LIFE_OPTIONS,
   filterPatch,
+  halfLifeOnChange,
   halfLifeOptions,
+  isMetricMeanTrend,
   itemBreakdownOptions,
   MEASURE_HALF_LIFE_DEFAULT,
   MEASURE_HALF_LIFE_OPTIONS,
@@ -20,6 +22,7 @@ import {
   parseChartMode,
   parseMeasure,
   parseMeasureQuery,
+  parseOutlierThreshold,
   toggleBreakdownField,
   trendFilterPatch,
   withMuscleFilterRules,
@@ -218,6 +221,45 @@ describe('parseChartMode', () => {
       half_life_days: 240,
     })
   })
+})
+
+test('the weight metric defaults to a 7-day half-life', () => {
+  const weight = { pattern: 'weight', source_type: 'metric' }
+  expect(parseChartMode(weight, '').half_life_days).toBe(7)
+  expect(parseChartMode({ ...weight, half_life_days: '30' }, '').half_life_days).toBe(30)
+  expect(parseChartMode({ ...weight, source_type: 'activity_type' }, '').half_life_days).toBe(15)
+})
+
+describe('halfLifeOnChange', () => {
+  const steps = { half_life_days: 15, measure: '' as const, pattern: 'steps', source_type: 'metric' as const }
+  const weight = { ...steps, pattern: 'weight' }
+
+  test('a default half-life follows the source, both ways', () => {
+    expect(halfLifeOnChange(steps, weight)).toBe(7)
+    expect(halfLifeOnChange({ ...weight, half_life_days: 7 }, { ...steps, half_life_days: 7 })).toBe(15)
+  })
+
+  test('a picked half-life stays', () => {
+    expect(halfLifeOnChange({ ...steps, half_life_days: 30 }, { ...weight, half_life_days: 30 })).toBe(30)
+    expect(halfLifeOnChange({ ...weight, half_life_days: 7 }, { ...weight, half_life_days: 15 })).toBe(15)
+  })
+
+  test('a measure keeps its own', () => {
+    expect(halfLifeOnChange(steps, { ...steps, half_life_days: 15, measure: 'e1rm' })).toBe(15)
+  })
+})
+
+test('only a metric average trend has daily values and outliers', () => {
+  const mean = { aggregation: 'mean', chart_type: 'trend', source_type: 'metric' as const }
+  expect(isMetricMeanTrend(mean)).toBe(true)
+  expect(isMetricMeanTrend({ ...mean, aggregation: 'sum' })).toBe(false)
+  expect(isMetricMeanTrend({ ...mean, chart_type: 'bar' })).toBe(false)
+  expect(isMetricMeanTrend({ ...mean, source_type: 'activity_type' })).toBe(false)
+})
+
+test('parseOutlierThreshold takes positive numbers only', () => {
+  expect(parseOutlierThreshold('2.5')).toBe(2.5)
+  for (const raw of [undefined, '', '0', '-1', 'x']) expect(parseOutlierThreshold(raw)).toBeUndefined()
 })
 
 describe('itemBreakdownOptions', () => {

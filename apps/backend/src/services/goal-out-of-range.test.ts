@@ -87,6 +87,29 @@ describe('isOverMax', () => {
   })
 })
 
+describe('a target goal', () => {
+  const weight = (current: number): GoalProgress => ({
+    current,
+    display_period: 'daily',
+    display_unit: 'kg',
+    goal_type: 'trend',
+    id: rhrId,
+    pattern: 'weight',
+    source_type: 'metric',
+    target: { notes: [], start_value: 85, status: 'projected', value: 78 },
+  })
+
+  test('is never over a maximum, above its target or crossing it', () => {
+    expect(isOverMax(weight(84))).toBe(false)
+    expect(goalRangeStep([weight(84)], [])).toEqual({ drop: [], raise: [], save: [] })
+    expect(goalRangeStep([weight(84)], [{ goal_id: rhrId, max: 78, over: false }])).toEqual({
+      drop: [rhrId],
+      raise: [],
+      save: [],
+    })
+  })
+})
+
 describe('goalRangeStep', () => {
   test('no stored row and over: stored as over, nothing raised', () => {
     expect(goalRangeStep([zone5(720)], [])).toEqual({

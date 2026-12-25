@@ -5,6 +5,11 @@ import { z } from 'zod'
 import { timeWeightedAveragesNote } from '../schemas/common.ts'
 import { goalStreaksResponseSchema, widgetGoalsProgressResponseSchema } from '../schemas/goals.ts'
 import {
+  impliedIntakeNote,
+  impliedIntakeQuerySchema,
+  impliedIntakeResponseSchema,
+} from '../schemas/implied-intake.ts'
+import {
   addCustomMetricBodySchema,
   bulkMetricsBodySchema,
   bulkMetricsResponseSchema,
@@ -37,7 +42,7 @@ export const paths: ZodOpenApiPathsObject = {
   '/goals/progress/widget': {
     get: {
       description:
-        "Progress toward all user goals in a flat shape for home-screen widgets: current value, min/max targets, how much drops off tomorrow, a display title (the metric's display label for metric goals) and unit, and the goal's streak (days, state and, when open, how much more today needs) when it has one. The streak fields are left out when the streak cannot be computed.",
+        "Progress toward all user goals in a flat shape for home-screen widgets: current value, min/max targets, how much drops off tomorrow, a display title (the metric's display label for metric goals) and unit, and the goal's streak (days, state and, when open, how much more today needs) when it has one. The streak fields are left out when the streak cannot be computed. A goal with a target value has target_value, target_progress, target_status and the projected arrival days instead of min/max.",
       responses: {
         200: {
           content: { 'application/json': { schema: widgetGoalsProgressResponseSchema } },
@@ -177,6 +182,22 @@ export const paths: ZodOpenApiPathsObject = {
       },
       security: [{ bearerAuth: [] }],
       summary: 'Update custom metric',
+      tags: ['Metrics'],
+    },
+  },
+  '/metrics/implied-intake': {
+    get: {
+      description: impliedIntakeNote,
+      requestParams: { query: impliedIntakeQuerySchema },
+      responses: {
+        200: {
+          content: { 'application/json': { schema: impliedIntakeResponseSchema } },
+          description: 'The estimate, or why there is none in `missing`',
+        },
+        400: errorResponse('Invalid query, or a date in the future'),
+      },
+      security: [{ bearerAuth: [] }],
+      summary: 'Estimate calorie intake',
       tags: ['Metrics'],
     },
   },

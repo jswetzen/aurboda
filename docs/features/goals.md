@@ -45,6 +45,44 @@ A trend goal sets a minimum and/or maximum on a [trend](trends.md) value instead
 
 A trend goal on an activity type can instead be on a **measure** (`measure`, with `filter_field` / `filter_value` for one exercise): it is scored on the [decaying best](trends.md#measure-trends-decaying-best) of that measure, e.g. "Squat e1RM trend ≥ 100 kg" with a 120-day half-life. Its progress carries the measure fields, and the widget titles it like a measure goal ("Squat · Best e1RM").
 
+### Target Goals
+
+A target goal is a trend goal on its way to a value: "weight to 78 kg", optionally by a date or at a weekly pace. It has a `target` instead of a min or max, and works for any metric whose trend is a mean (`source_type: "metric"`, `aggregation` `mean` or left out, no `measure`). Only a weight goal gets [health notes](#health-notes). There is no active switch: delete the goal to stop it.
+
+| Field of `target`   | Meaning                                                                                                                                        |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `value`             | The value to reach, in the metric's storage unit (kg for weight)                                                                               |
+| `date`              | The day to arrive, after the start date. Not together with `rate_pct_per_week`: two of value, date and rate give the third                     |
+| `rate_pct_per_week` | The planned pace in percent of the **start** value per week, above 0 and at most 5. Always positive: the direction comes from start and target |
+| `start_date`        | The day the goal starts                                                                                                                        |
+| `start_value`       | The value it starts from                                                                                                                       |
+
+The server fills in a start that is left out when the goals are saved. With neither, it keeps the start the goal already has, or takes today in your time zone. With a `start_date` and no `start_value` it reads the trend on that day, or its first value after it, rounded to two decimals; with no trend there yet it stays out. The trend is read at most ten years back.
+
+Everything is measured on the smoothed trend, never on a single reading:
+
+- **Progress** is `(start − now) / (start − target)`, kept between 0 and 100 %.
+- **Reached** means at or past the target in the direction from the start.
+- **Pace** is the slope of a least-squares line through the trend's last 28 days, as change per week.
+- **Projection**: the day the trend arrives if it goes on at that pace. The range comes from the same line over the last 14, 28 and 42 days (each at most as long as the history, and the last 7 days too while there are less than 28 days of it): the earliest and the latest of their arrival days. When one of them is flat, moves away or needs more than ten years, there is no latest day, only "at the earliest". It is a spread of recent paces, not a statistical confidence interval. In the first weeks of weigh-ins the smoothed trend lags behind the scale, so the pace reads slow and the dates late.
+- There is no projection with less than 14 days of trend, nor when the 28-day pace is flat, moves away or needs more than ten years.
+- **Plan**, with a date or a rate: the straight line from start to target. A rate arrives after `|start − target| / (rate × start)` weeks, rounded up to whole days. The plan says where the trend would be today, how far ahead or behind it is, and the pace needed from today to arrive on time.
+
+Example: start 85 kg on 1 January, target 78 kg, 0.5 % a week. That is 0.425 kg a week, so 7 kg takes 116 days: the plan arrives on 27 April.
+
+#### Health notes
+
+A weight goal carries notes, shown as plain sentences under its bar. They inform and never block saving.
+
+| Note         | When                                                                                                                                                           |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan_rate`  | The pace the plan still needs (or the planned one, when nothing more is needed) is above 0.5 % (info), 1 % (warning) or 1.5 % (strong) of body weight per week |
+| `pace`       | The same levels for the actual pace, only while it is toward the target                                                                                        |
+| `far_target` | The target is more than 30 % of the start weight, or more than 50 kg, from the start                                                                           |
+| `low_bmi`    | Going down to a target below a BMI of 18.5, the WHO cut-off for underweight in adults. Needs a height: the latest `height` sample                              |
+
+The 1.5 % level is our own choice, not a published limit. A shared dashboard's Goals card leaves the notes out, since `low_bmi` tells something about your height.
+
 ## Default Goals
 
 New users start with three defaults based on the Huberman/Galpin exercise science recommendations:
@@ -67,6 +105,7 @@ The page at `/goals` shows a progress bar for each configured goal. Each display
   - **Red** -- over the maximum target
 - **Min/Max markers** on the bar showing where the thresholds fall
 - **"Losing tomorrow"** indicator (explained below)
+- For a [target goal](#target-goals): the trend, a **blue** bar for the share of the way done (green once reached), start, target and what is left, the projected arrival, the plan and any health notes. The dashboard card in compact mode shows only the bar and the arrival.
 - **Window info** (e.g., "Rolling 7d window from today")
 
 The page auto-refreshes every 60 seconds.
@@ -102,6 +141,7 @@ A range switch picks how far back to look:
 - **Today** is drawn faded (or as a hollow point for trend goals) and is not counted in the summary or the monthly bars, because the day is not over.
 - **Monthly bars** show the days on target in green against a gray bar of all days counted that month. The current month is faded because it is still running.
 - **Trend goals** draw the trend (EMA or decaying best) as a line, with a point per day coloured by status.
+- **Target goals** draw the trend as a daily line at every range, 1 year included, with the target as a dashed green line and the plan as a dashed grey one. The value axis fits these instead of starting at 0. Days not at the target yet are blue, and the counts and the streak appear once a day is at the target. In the API's statuses the target is the maximum on the way down and the minimum on the way up (from the start value, else from the first day returned).
 - **The current target applies to every day.** Changing a goal's min or max re-colours its whole history; past targets are not kept.
 
 The same data is available over the API as `GET /goals/{id}/history?bucket=day|month&lookback_days=N` (`lookback_days` completed days before today, 1-730, default 30; today is always included as partial) and through the MCP tool `get_goal_history`.
@@ -122,6 +162,7 @@ A goal **locks in** today once it is met when its value cannot fall before the d
 | Met, cannot lock                                  | Green, counting the finished days                                                                                     | "On target 82 days in a row"                    |
 | Over the maximum, or short with no streak to keep | Nothing: the bar looks as it always did (going over raises a notification, see [Over the maximum](#over-the-maximum)) |                                                 |
 
+- A **target goal** has no streak on the way. Once reached it reads "On target 5 days in a row".
 - **Amounts** are rounded up, so doing what the line says is enough: minutes for HR zone goals (`1h 5m more` from an hour), steps, kilometres to one decimal, or the measure's unit for a `sum` measure goal.
 - **Tomorrow** is what the goal needs once the oldest day leaves the window, given what it has now: "Tomorrow is covered too." when it already has it, "Tomorrow needs 100 kg again." for a `max` measure goal.
 - **Best**: the longest run of finished on-target days in the last two years, from the goal's first data on, from the history's `summary.longest_streak`. Under the line it reads "Best: 15 days"; a streak past it says so instead ("16-day streak, your longest.", "… for a 16-day streak, your longest yet").
@@ -130,7 +171,7 @@ A goal **locks in** today once it is met when its value cannot fall before the d
 
 ## Over the maximum
 
-A goal with a maximum that goes over it raises one notification, "Zone 5: 12 min, over your 10 min", which is marked read once the goal is back in range. A goal already over its maximum when first seen waits until it has been back in range once. See [Goals over their maximum](notifications.md#goals-over-their-maximum).
+A goal with a maximum (never a [target goal](#target-goals), whose target is no maximum) that goes over it raises one notification, "Zone 5: 12 min, over your 10 min", which is marked read once the goal is back in range. A goal already over its maximum when first seen waits until it has been back in range once. See [Goals over their maximum](notifications.md#goals-over-their-maximum).
 
 ## "Losing Tomorrow"
 
@@ -159,6 +200,8 @@ A **measure goal** instead sets the activity type, an optional exercise filter (
 
 A **trend goal** targets a trend's current value: an EMA of an activity type or metric, or the decaying best of a measure (`measure`, with `filter_field` and `filter_value` for one exercise; half-life 120 days by default), such as "Squat e1RM trend at least 100 kg".
 
+A **target goal** is added with **+ Weight goal**: a 7-day half-life trend of your weight. Fill in the target, and under **Pace** choose no date, a date to arrive or a weekly rate in percent. The start date and start weight are filled in from today and the trend when the goal is saved, and can be edited; another start date, or an emptied start weight, reads the start weight from the trend again. A target goal on another metric is set over the API or MCP, and edited in the same form.
+
 A goal can be created from a chart's ⋮ menu (**Set a goal**, in the Chart Explorer, on an exercise's page and on a muscle group's page): the Goals page opens with the new goal prefilled from the chart — a trend goal for a trend, a measure goal for a measure's bars — and only the min or max is left to type. A muscle group's chart, or a Chart Explorer bar chart filtered to one muscle group, prefills a measure goal on that group and measure with the window `7d`. The prefill comes in the URL (`/goals?new=trend&source_type=…&pattern=…&half_life_days=…&measure=…` or `/goals?new=measure&activity_type=…&measure=…`), which the page drops once read so a reload does not add it again.
 
 Goals can be **drag-reordered** -- the order determines how they appear on the Goals page and in the Android widget. Changes save automatically.
@@ -179,6 +222,15 @@ The Android home screen widget shows the same goal progress as the web page. Eac
 | locked    | `day 11` in bold green, then the "tomorrow" hint if any                                             |
 | on target | `day 82` in bold green, then the "tomorrow" hint if any                                             |
 
+A [target goal](#target-goals)'s bar is the share of the way done, blue and then green once reached, without an overflow bar. Its value has one decimal, and its hint is the projected arrival:
+
+| Target goal               | Hint             |
+| ------------------------- | ---------------- |
+| projected                 | `3 Mar – 20 Apr` |
+| projected, with no latest | `from 3 Mar`     |
+| reached                   | `target reached` |
+| no projection             | nothing          |
+
 The widget:
 
 - Updates after each background sync (every 15 minutes)
@@ -197,8 +249,12 @@ Goals are part of the user settings: `GET /user/settings` returns them as `goals
 all goals). The MCP twins are `get_user_settings` and `update_user_settings`.
 
 - `GET /goals/progress` (`get_goal_progress`): every goal with its current value and the "losing
-  tomorrow" amount.
-- `GET /goals/{id}/history` (`get_goal_history`): see [History](#history).
+  tomorrow" amount. A target goal has `target` instead of min and max: `progress` (0 to 1),
+  `remaining`, `status` (`no_data`, `reached`, `not_enough_data`, `not_approaching` or `projected`),
+  `pace_per_week` and `pace_pct_per_week` (negative when going down), `projection` (`earliest`,
+  `expected`, `latest`), `plan` and `notes`.
+- `GET /goals/{id}/history` (`get_goal_history`): see [History](#history). A target goal with a date
+  or a rate has `plan`, the two ends of its line.
 - `GET /goals/streaks` (`get_goal_streaks`): per goal, `completed_days` (finished days in a row on
   target, ending yesterday, from the goal's first data on) and, when there is one, `streak` with its `state` (`open`, `locked` or
   `on_target`), `days`, and `needed_today` or `needed_tomorrow`; see [Streaks](#streaks). It is

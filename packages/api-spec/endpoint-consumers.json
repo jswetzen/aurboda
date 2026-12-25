@@ -239,6 +239,7 @@
     "GET /metric-catalog",
     "GET /metrics/bucketed",
     "GET /metrics/custom",
+    "GET /metrics/implied-intake",
     "GET /metrics/{metric}",
     "GET /note-templates",
     "GET /notes",

@@ -24,6 +24,10 @@ Two kinds of reads keep Aurboda's per-minute calories whatever the choice, becau
 
 Manual writes of the two metrics are refused or allowed as before, by the default sources. Aurboda keeps computing its calories in the background whatever the choice, so switching back is immediate; while a provider is chosen, the computed minutes are not queued for [Health Connect](#outbound-sync-to-health-connect), so Health Connect's daily total does not take in Aurboda's own numbers. Choosing a provider stops these writes from then on only: the records Aurboda already wrote to Health Connect, and the entries already queued, stay, so Health Connect's totals for earlier days can still contain Aurboda's numbers.
 
+## Estimating intake from expenditure
+
+The daily `calories_total` and the slope of the weight together give an estimate of what was eaten, without a food log: see [Estimated intake](implied-intake.md). It reads the calories of the chosen source, like every other read.
+
 ## Zone-METs Model
 
 For each minute of HR data:

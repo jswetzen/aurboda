@@ -42,6 +42,11 @@ data class WidgetGoalProgress(
     @SerialName(value = "streak_days") val streakDays: Int? = null,
     @SerialName(value = "streak_state") val streakState: String? = null,
     @SerialName(value = "streak_needed_today") val streakNeededToday: Double? = null,
+    @SerialName(value = "target_value") val targetValue: Double? = null,
+    @SerialName(value = "target_progress") val targetProgress: Double? = null,
+    @SerialName(value = "target_status") val targetStatus: String? = null,
+    @SerialName(value = "projected_earliest") val projectedEarliest: String? = null,
+    @SerialName(value = "projected_latest") val projectedLatest: String? = null,
 )
 
 @Serializable
