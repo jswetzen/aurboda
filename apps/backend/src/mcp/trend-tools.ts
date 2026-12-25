@@ -43,9 +43,11 @@ Metric trends: ${flaggedWindowsNote} A day left without samples is then skipped,
 
 missing_days (metric only): 'zero' counts days without samples as 0, 'skip' leaves them out; defaults to the metric kind (zero for amounts like steps or a custom metric with aggregation 'sum', skip for levels like weight).
 
+Metric means also take include_daily (daily_values: each measured day's unsmoothed average) and, for levels like weight, outlier_threshold (e.g. 2 for weight in kg: a day further than that from the median of the 7 days before it is left out of the trend).
+
 Common half-life values:
-- 7 days (quick): Responds to changes within a week
-- 15 days (responsive): Balanced, good default
+- 7 days (quick): Responds to changes within a week; the default for weight
+- 15 days (responsive): Balanced, the default otherwise
 - 30 days (stable): Smooths out short-term variation`,
     { ...getTrendQuerySchema.shape },
     async (params) => {
@@ -57,10 +59,12 @@ Common half-life values:
         filter_field,
         filter_value,
         half_life_days,
+        include_daily,
         include_flagged,
         lookback_days,
         measure,
         missing_days,
+        outlier_threshold,
         pattern,
         source_type,
         tag_definition_id,
@@ -84,9 +88,11 @@ Common half-life values:
           filter_field,
           filter_value,
           half_life_days,
+          include_daily,
           lookback_days,
           measure,
           missing_days,
+          outlier_threshold,
           pattern: pattern ?? '',
           source_type,
           tag_definition_id,

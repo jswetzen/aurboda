@@ -14,6 +14,7 @@ import { SPARKLINE_DEFAULT_COLOR } from '../../theme'
 import { getMetricDisplayName } from '../../utils/metricLabels'
 import { ActivityTypePicker } from '../ActivityTypePicker'
 import { MetricPicker } from '../MetricPicker'
+import { OutlierThresholdInput } from '../OutlierThresholdInput'
 import { ActivityTimerConfigForm } from './ActivityTimerConfigForm'
 import { ChallengeCardConfigForm } from './ChallengeCardConfigForm'
 import { type ConfigValues, editConfigValues, withConfigValue } from './configValues'
@@ -32,13 +33,16 @@ const JOURNAL_CONFIG_KEYS = [
   'journal_tags',
 ] as const
 
-/** A trend card's config on another source: the journal takes no pattern, the others no journal filters. */
+const METRIC_MEAN_KEYS = ['outlier_threshold', 'show_daily'] as const
+
+const SOURCE_KEYS: readonly string[] = [...JOURNAL_CONFIG_KEYS, ...METRIC_MEAN_KEYS, 'pattern']
+
+/**
+ * A trend card's config on another source: the journal takes no pattern, the others no journal filters, and only
+ * metrics have daily averages and outliers.
+ */
 const withTrendSource = (config: ConfigValues, source_type: string): ConfigValues => {
-  const rest = Object.fromEntries(
-    Object.entries(config).filter(
-      ([key]) => !(JOURNAL_CONFIG_KEYS as readonly string[]).includes(key) && key !== 'pattern',
-    ),
-  )
+  const rest = Object.fromEntries(Object.entries(config).filter(([key]) => !SOURCE_KEYS.includes(key)))
   return source_type === 'journal'
     ? { ...rest, source_type }
     : { ...rest, ...(config.pattern === undefined ? {} : { pattern: config.pattern }), source_type }
@@ -181,7 +185,6 @@ const widgetTemplates: WidgetTemplate[] = [
     allowedSections: ['charts'],
     defaultConfig: () => ({
       display_period: 'monthly',
-      half_life_days: 15,
       lookback_days: 90,
       pattern: 'coffee',
       source_type: 'activity_type',
@@ -545,7 +548,14 @@ export function DashboardEditor({
                 {(configValues.source_type as string) === 'metric' ? (
                   <MetricPicker
                     value={(configValues.pattern as string) ?? ''}
-                    onChange={(metric) => updateConfig('pattern', metric)}
+                    onChange={(metric) =>
+                      setConfigValues((prev) => ({
+                        ...(metric === prev.pattern
+                          ? prev
+                          : withConfigValue(prev, 'outlier_threshold', undefined)),
+                        pattern: metric,
+                      }))
+                    }
                     placeholder="Search metrics..."
                   />
                 ) : (
@@ -568,6 +578,36 @@ export function DashboardEditor({
                 <option value="monthly">Monthly</option>
               </select>
             </div>
+            {configValues.source_type === 'metric' &&
+              ((configValues.aggregation as string) ?? 'mean') === 'mean' && (
+                <>
+                  <div class="form-group">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={configValues.show_daily === true}
+                        onChange={(e) => updateConfig('show_daily', (e.target as HTMLInputElement).checked)}
+                      />{' '}
+                      Show daily averages as dots
+                    </label>
+                    {sharedBoard && configValues.show_daily === true && (
+                      <p class="form-warning">
+                        Visitors will see each measured day's average, not only the trend.
+                      </p>
+                    )}
+                  </div>
+                  <div class="form-group">
+                    <label>Ignore outliers beyond (in the metric's unit)</label>
+                    <OutlierThresholdInput
+                      key={configValues.pattern as string}
+                      value={configValues.outlier_threshold as number | undefined}
+                      onCommit={(value) =>
+                        setConfigValues((prev) => withConfigValue(prev, 'outlier_threshold', value))
+                      }
+                    />
+                  </div>
+                </>
+              )}
           </div>
         )
 
