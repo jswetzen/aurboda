@@ -3783,7 +3783,7 @@ export const openApiDocument = createDocument({
       '/goals/progress': {
         get: {
           description:
-            'Get progress toward all user goals. Returns current value, min/max targets, and how much will be lost when the oldest day exits the rolling window.',
+            'Get progress toward all user goals. Returns current value, min/max targets, and how much will be lost when the oldest day exits the rolling window. For a trend goal with a target it returns, instead of min/max, `target`: the share of the way done, what remains, the status, the pace per week, the projected arrival days (earliest, expected, latest) and the plan when a date or weekly rate is set.',
           responses: {
             200: {
               content: {
@@ -3801,7 +3801,7 @@ export const openApiDocument = createDocument({
       '/goals/{id}/history': {
         get: {
           description:
-            "Get a goal's value and on-target status per past day in the user's device timezone (UTC when unset), or per month as counts of on-target days. Every day is judged against the goal's current min/max; today is partial and not counted. summary.longest_streak is the longest run of completed on-target days in the range (the most recent when tied); days before the goal's first data do not count.",
+            "Get a goal's value and on-target status per past day in the user's device timezone (UTC when unset), or per month as counts of on-target days. Every day is judged against the goal's current min/max; today is partial and not counted. summary.longest_streak is the longest run of completed on-target days in the range (the most recent when tied); days before the goal's first data do not count. A trend goal with a target is judged against the target value, as a maximum on the way down and a minimum on the way up, and has `plan` when a date or weekly rate is set.",
           requestParams: {
             path: z.object({ id: z.string().meta({ description: 'Goal ID' }) }),
             query: goalHistoryQuerySchema,
@@ -7305,7 +7305,7 @@ export const openApiDocument = createDocument({
         },
         patch: {
           description:
-            'Update user settings. Can set birth date (for age-based HR zones) and/or custom HR zone thresholds.',
+            'Update user settings. Can set birth date (for age-based HR zones) and/or custom HR zone thresholds. In `goals`, a trend goal takes min/max, or for a metric a `target`: a value to reach (e.g. body weight), optionally by a date or at a weekly rate in percent of the start value. Its start_date and start_value are filled in from today and the trend when left out.',
           requestBody: {
             content: {
               'application/json': { schema: updateSettingsInputSchema },

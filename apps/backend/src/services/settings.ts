@@ -688,6 +688,19 @@ const updateRefusal = async (user: string, data: UpdateSettingsInput): Promise<s
 }
 
 /**
+ * Replaces the goals when the update has them (null for none), or returns why it did not. The import is deferred because the trends that a target goal's
+ * start is read from themselves import this module.
+ */
+const saveGoals = async (user: string, goals: Goal[] | null | undefined): Promise<string | undefined> => {
+  if (goals === undefined) return undefined
+  const { goalsWithTargetStarts, targetDateError } = await import('./goal-target-start.ts')
+  const filled = await goalsWithTargetStarts(user, goals ?? [], () => getUserTimezone(user))
+  const error = targetDateError(filled)
+  if (error === undefined) await replaceGoals(user, filled)
+  return error
+}
+
+/**
  * `onHrSettingsChanged` fires when the update changes what the activity features depend on: the
  * effective HR zones (Garmin's when chosen, custom, or from the birth date) or the low-HR ceiling (`maf_hr`).
  * `onProfileChanged` fires when the update changes the display name.
@@ -705,10 +718,8 @@ export const validateAndUpdateSettings = async (
   const refusal = await updateRefusal(user, parsed.data)
   if (refusal) return buildErrorSettingsResponse(refusal)
 
-  if (parsed.data.goals !== undefined) {
-    const newGoals = parsed.data.goals === null ? [] : parsed.data.goals
-    await replaceGoals(user, newGoals)
-  }
+  const goalsError = await saveGoals(user, parsed.data.goals)
+  if (goalsError) return buildErrorSettingsResponse(goalsError)
 
   const { updates, clear, staleDaysPatch } = storedUpdates(parsed.data)
 

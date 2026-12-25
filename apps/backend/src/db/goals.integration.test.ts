@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 
 import { cleanTestDb, getTestUser, startTestDb, stopTestDb } from '../test/db-test-helper.ts'
 import { query } from './connection.ts'
-import { getGoals, insertGoal } from './goals.ts'
+import { getGoals, insertGoal, replaceGoals } from './goals.ts'
 
 const CONTAINER_TIMEOUT = 120_000
 
@@ -56,6 +56,57 @@ describe('goals', () => {
       filter_value: null,
       measure: null,
     })
+  })
+
+  test('a target goal round-trips, its dates as they were written, and another goal type clears its columns', async () => {
+    const user = getTestUser()
+    const goal: Goal = {
+      aggregation: 'mean',
+      display_period: 'daily',
+      goal_type: 'trend',
+      half_life_days: 7,
+      id: ID,
+      pattern: 'weight',
+      source_type: 'metric',
+      target: { date: '2027-04-01', start_date: '2026-12-01', start_value: 85.25, value: 78 },
+    }
+    const targetColumns = async () =>
+      (
+        await query(
+          user,
+          `SELECT target_value, target_date, target_rate_pct, start_date, start_value FROM goals WHERE id = $1`,
+          [ID],
+        )
+      ).rows[0]
+    const cleared = {
+      start_date: null,
+      start_value: null,
+      target_date: null,
+      target_rate_pct: null,
+      target_value: null,
+    }
+
+    await insertGoal(user, goal)
+    expect(await getGoals(user)).toEqual([goal])
+
+    const byRate: Goal = { ...goal, target: { rate_pct_per_week: 0.5, value: 77.5 } }
+    await insertGoal(user, byRate)
+    expect(await getGoals(user)).toEqual([byRate])
+
+    await insertGoal(user, { goal_type: 'metric', id: ID, metric: 'steps', min: 1000, window: '7d' })
+    expect(await targetColumns()).toEqual(cleared)
+
+    await insertGoal(user, goal)
+    await insertGoal(user, {
+      activity_type: 'strength_training',
+      aggregation: 'max',
+      goal_type: 'measure',
+      id: ID,
+      measure: 'e1rm',
+      min: 100,
+      window: '30d',
+    })
+    expect(await targetColumns()).toEqual(cleared)
   })
 
   test('a measure trend goal round-trips with its measure fields, and a plain trend goal without them', async () => {
@@ -124,5 +175,22 @@ describe('goals', () => {
     await insertGoal(user, goal)
 
     expect(await getGoals(user)).toEqual([goal])
+  })
+
+  test('replacing keeps the given order, and keeps the old goals when one cannot be stored', async () => {
+    const user = getTestUser()
+    const steps = (n: number): Goal => ({
+      goal_type: 'metric',
+      id: `b0000001-0000-4000-8000-00000000000${n}`,
+      metric: 'steps',
+      min: n,
+      window: '7d',
+    })
+    const goals = [4, 2, 5, 1, 3].map(steps)
+    await replaceGoals(user, goals)
+    expect(await getGoals(user)).toEqual(goals)
+
+    await expect(replaceGoals(user, [steps(6), { ...steps(7), id: 'not-a-uuid' }])).rejects.toThrow()
+    expect(await getGoals(user)).toEqual(goals)
   })
 })

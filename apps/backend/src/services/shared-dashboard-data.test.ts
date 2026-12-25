@@ -61,6 +61,7 @@ const { getAllActivityTypeNames } = await import('../db/index.ts')
 const { listActivityTypeDefinitions } = await import('./activity-type-definitions.ts')
 const { getActivityImpact } = await import('./correlations/activity-impact.ts')
 const { getBaseline } = await import('./correlations/baseline.ts')
+const { getGoalsProgress } = await import('./goals.ts')
 const { getLatestSleep } = await import('./latest-sleep.ts')
 const { getCurrentSleepDebt } = await import('./sleep-debt.ts')
 const { dayOverviewSpan, resolveDashboardData, resolvePeriodDashboard, sinceLookbackDays, sinceRange } =
@@ -632,6 +633,44 @@ describe('resolveDashboardData in a window', () => {
     })
     expect(getLatestSleep).not.toHaveBeenCalled()
     expect(getCurrentSleepDebt).not.toHaveBeenCalled()
+  })
+
+  test('a goals card leaves out the health notes of a target goal', async () => {
+    const steps = {
+      current: 1,
+      goal_type: 'metric' as const,
+      id: 'g1',
+      losing_tomorrow: 0,
+      metric: 'steps' as const,
+      min: 2,
+      unit: 'count',
+      window: '7d',
+    }
+    const weight = {
+      current: 60,
+      display_period: 'daily' as const,
+      display_unit: 'kg',
+      goal_type: 'trend' as const,
+      id: 'g2',
+      pattern: 'weight',
+      source_type: 'metric' as const,
+      target: {
+        notes: [{ code: 'low_bmi' as const, level: 'warning' as const }],
+        status: 'not_approaching' as const,
+        value: 45,
+      },
+    }
+    vi.mocked(getGoalsProgress).mockResolvedValue([steps, weight])
+
+    const data = await resolveDashboardData(
+      'alice',
+      board({ config: {}, id: 'goals', type: 'goal_progress' }),
+    )
+
+    expect(data['goals']).toEqual({
+      data: { goals: [steps, { ...weight, target: { ...weight.target, notes: [] } }] },
+      type: 'goal_progress',
+    })
   })
 
   test('a sleep debt card on a live board carries the current debt', async () => {

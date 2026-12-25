@@ -2,6 +2,7 @@ import { type Goal, type GoalProgress, measureGoalTitle, metricUnits } from '@au
 
 import { formatMeasure, measureGoalLabel } from '../utils/measures'
 import { metricLabels } from '../utils/metricLabels'
+import { formatTargetValue } from './targetGoalText'
 
 export const formatValue = (metric: string, value: number): string => {
   const unit = metricUnits[metric as keyof typeof metricUnits]
@@ -50,6 +51,14 @@ export interface GoalFormat {
 export const goalFormat = (progress: GoalProgress): GoalFormat => {
   switch (progress.goal_type) {
     case 'trend':
+      if (progress.target) {
+        return {
+          format: (v) => formatTargetValue(v, progress.display_unit),
+          label: metricLabels[progress.pattern] ?? progress.pattern,
+          losingTomorrow: '',
+          windowLabel: progress.display_period,
+        }
+      }
       return {
         format: (v) =>
           progress.measure ? formatMeasure(progress.measure, v) : `${v.toFixed(2)} ${progress.display_unit}`,
@@ -82,6 +91,7 @@ export const goalFormat = (progress: GoalProgress): GoalFormat => {
 export const goalLabel = (goal: Goal): string => {
   switch (goal.goal_type) {
     case 'trend':
+      if (goal.target) return metricLabels[goal.pattern] ?? goal.pattern
       return goal.measure ? measureGoalTitle(goal.measure, goal.filter_value, goal.pattern) : goal.pattern
     case 'metric':
       return metricLabels[goal.metric] ?? goal.metric
@@ -94,6 +104,7 @@ export const goalLabel = (goal: Goal): string => {
 export const goalValueFormat = (goal: Goal, unit?: string): ((value: number) => string) => {
   switch (goal.goal_type) {
     case 'trend':
+      if (goal.target) return (v) => formatTargetValue(v, unit ?? '')
       return goal.measure
         ? (v) => formatMeasure(goal.measure!, v)
         : (v) => `${v.toFixed(2)} ${unit ?? ''}`.trim()
