@@ -7,6 +7,33 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
 import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+// The web's GoalProgressBar blends the same two colours; keep them in step.
+internal const val COLOR_BELOW_MIN_FAR = 0xFFF97316.toInt()
+internal const val COLOR_BELOW_MIN_NEAR = 0xFFEAB308.toInt()
+internal const val COLOR_MET = 0xFF4CAF50.toInt()
+internal const val COLOR_OVER_MAX = 0xFFF44336.toInt()
+internal const val COLOR_ON_THE_WAY = 0xFF2196F3.toInt()
+
+private fun blendColors(from: Int, to: Int, ratio: Double): Int =
+    listOf(24, 16, 8, 0).fold(0) { color, shift ->
+        val start = (from ushr shift) and 0xFF
+        val end = (to ushr shift) and 0xFF
+        color or ((start + (end - start) * ratio).roundToInt() shl shift)
+    }
+
+fun goalProgressColor(min: Double?, max: Double?, current: Double): Int =
+    when {
+        max != null && current > max -> COLOR_OVER_MAX
+        min != null && current < min ->
+            blendColors(
+                COLOR_BELOW_MIN_FAR,
+                COLOR_BELOW_MIN_NEAR,
+                if (min > 0) (current / min).coerceIn(0.0, 1.0) else 0.5,
+            )
+        else -> COLOR_MET
+    }
 
 /** A max goal (no minimum above 0) whose value is still 0: kept, though its bar is empty. */
 fun isGoalKeptAtZero(min: Double?, max: Double?, current: Double): Boolean =
@@ -42,18 +69,13 @@ fun goalBarPercent(goal: WidgetGoalProgress): Double {
     return (goal.current / (goal.max ?: goal.min ?: 1.0)) * 100
 }
 
-enum class GoalTone { BELOW_MIN, MET, OVER_MAX, ON_THE_WAY }
-
-fun goalTone(goal: WidgetGoalProgress): GoalTone {
-    val min = goal.min
-    val max = goal.max
-    return when {
-        goal.targetValue != null -> if (goal.targetStatus == "reached") GoalTone.MET else GoalTone.ON_THE_WAY
-        max != null && goal.current > max -> GoalTone.OVER_MAX
-        min != null && goal.current < min -> GoalTone.BELOW_MIN
-        else -> GoalTone.MET
+/** A target goal is blue until it is reached; other goals follow their minimum and maximum. */
+fun goalColor(goal: WidgetGoalProgress): Int =
+    when {
+        goal.targetValue == null -> goalProgressColor(goal.min, goal.max, goal.current)
+        goal.targetStatus == "reached" -> COLOR_MET
+        else -> COLOR_ON_THE_WAY
     }
-}
 
 private val shortDay = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 

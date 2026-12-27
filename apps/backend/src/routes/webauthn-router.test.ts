@@ -10,11 +10,12 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type { Auth } from '../auth.ts'
 import type { CentralDb } from '../services/central-db.ts'
-import type { InvitationAuth } from '../services/invitation.ts'
+import type { InvitationAuth, InvitationValidationResult } from '../services/invitation.ts'
 import type { WebAuthnService } from '../services/webauthn.ts'
 
 import * as dbIndex from '../db/index.ts'
 import * as webauthnDb from '../db/webauthn.ts'
+import { createSignupBudget, RATE_LIMITS, type SignupBudget } from '../services/rate-limit.ts'
 import { createWebAuthnRouter } from './webauthn-router.ts'
 
 vi.mock('../db/index.ts', async (importOriginal) => {
@@ -42,8 +43,10 @@ const buildApp = (
     auth?: Partial<Auth>
     centralDb?: Partial<CentralDb>
     authenticatedUser?: string | null
+    invitation?: InvitationValidationResult
     loginMethods?: number
     recordPasskeyCount?: (username: string) => Promise<void>
+    signupBudget?: SignupBudget
   } = {},
 ) => {
   const app = express()
@@ -73,10 +76,11 @@ const buildApp = (
         ...options.centralDb,
       } as unknown as CentralDb,
       invitationAuth: {
-        validateInvitationToken: vi.fn(() => ({ valid: true })),
+        validateInvitationToken: vi.fn(async () => options.invitation ?? { valid: true }),
       } as unknown as InvitationAuth,
       loginMethods: options.loginMethods === undefined ? undefined : async () => options.loginMethods!,
       recordPasskeyCount: options.recordPasskeyCount,
+      signupBudget: options.signupBudget ?? createSignupBudget(Date.now),
       userDb: {} as Client,
       webAuthn: webAuthn as WebAuthnService,
     }),
@@ -86,6 +90,33 @@ const buildApp = (
 
 beforeEach(() => {
   vi.clearAllMocks()
+})
+
+describe('POST /webauthn/signup/options on an invite-only server', () => {
+  const signupOptions = (invitation: InvitationValidationResult) => {
+    const getSignupOptions = vi.fn(async () => ({ challenge: 's1' }) as never)
+    const app = buildApp(
+      { getSignupOptions },
+      { centralDb: { getSignupMode: async () => 'invite_only' }, invitation },
+    )
+    return supertest(app).post('/webauthn/signup/options').send({ invitation: 'token', username: 'admin' })
+  }
+
+  test.each([
+    [{ cancelled: true, valid: false }, 'This invitation has been cancelled'],
+    [{ expired: true, valid: false }, 'Invitation has expired'],
+    [{ valid: false }, 'Invalid invitation'],
+  ])('403 for %o', async (invitation, error) => {
+    const res = await signupOptions(invitation)
+    expect(res.status).toBe(403)
+    expect(res.body).toEqual({ error, options_json: '', success: false })
+  })
+
+  test('a valid invitation gets past the gate, to the username rule', async () => {
+    const res = await signupOptions({ valid: true })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('This username is reserved')
+  })
 })
 
 describe('POST /webauthn/auth/options', () => {
@@ -544,7 +575,7 @@ describe('POST /webauthn/signup/verify', () => {
 
     expect(res.status).toBe(200)
     expect(dbIndex.upsertUserSettings).toHaveBeenCalledWith('ada', { display_name: 'Ada' })
-    expect(setUserEmail).toHaveBeenCalledWith('ada', 'Ada@Example.com')
+    expect(setUserEmail).toHaveBeenCalledWith('ada', 'Ada@Example.com', expect.any(Date))
   })
 
   test('400 on a malformed email, before verifying anything', async () => {
@@ -596,6 +627,57 @@ describe('POST /webauthn/signup/verify', () => {
     expect(dbIndex.dropUserDb).toHaveBeenCalledWith(expect.anything(), 'bob')
     expect(deleteHandle).toHaveBeenCalledWith('bob')
     expect(deleteUserAccount).toHaveBeenCalledWith('bob')
+  })
+
+  test('spends the budget of new accounts only on an account that stays', async () => {
+    const webAuthn: Partial<WebAuthnService> = {
+      verifySignup: vi.fn(async () => ({
+        credential: {
+          backedUp: false,
+          counter: 0,
+          credentialId: 'cred-5',
+          deviceType: 'singleDevice',
+          publicKey: Buffer.from([1]),
+          transports: [],
+        },
+        userHandleUuid: '55555555-5555-5555-5555-555555555555',
+        verified: true,
+      })),
+    }
+    const signupBudget = createSignupBudget(() => 0)
+    for (let i = 1; i < RATE_LIMITS.signups_total.capacity; i++) signupBudget.take()
+    const insertHandle = vi.fn(async () => {})
+    const app = buildApp(webAuthn, {
+      centralDb: {
+        deleteWebAuthnUserHandle: vi.fn(async () => {}),
+        getAdminCount: vi.fn(async () => 1),
+        getAdmins: vi.fn(async () => []),
+        insertWebAuthnUserHandle: insertHandle,
+      },
+      signupBudget,
+    })
+    const signup = () =>
+      supertest(app).post('/webauthn/signup/verify').send({ response_json: '{}', username: 'dora' })
+
+    insertHandle.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }))
+    expect((await signup()).status).toBe(409)
+    vi.mocked(dbIndex.makeNewUserDb).mockRejectedValueOnce(new Error('disk full'))
+    expect((await signup()).status).toBe(500)
+    vi.mocked(webauthnDb.insertWebAuthnCredential).mockRejectedValueOnce(new Error('disk full'))
+    expect((await signup()).status).toBe(500)
+    expect((await signup()).status).toBe(200)
+
+    insertHandle.mockClear()
+    vi.mocked(dbIndex.dropUserDb).mockClear()
+    const refused = await signup()
+    expect(refused.status).toBe(429)
+    expect(refused.headers['retry-after']).toBe('120')
+    expect(refused.body).toEqual({
+      error: 'Signups are temporarily limited. Try again in 120 seconds.',
+      success: false,
+    })
+    expect(insertHandle).not.toHaveBeenCalled()
+    expect(dbIndex.dropUserDb).not.toHaveBeenCalled()
   })
 
   test('rolls back when makeNewUserDb fails (drops potentially partial role + DB)', async () => {

@@ -26,6 +26,8 @@ import {
   getActivityTypeDefinitions,
   getAllSyncStates,
   getGoals,
+  getNextcloudCalendars,
+  getNextcloudConnection,
   getOAuthToken,
   getScreentimeCategories,
   getUserSettings,
@@ -51,6 +53,12 @@ import {
   getGarminConnections,
   readGarminPersonalKeyEnabled,
 } from '../integrations/garmin/source.ts'
+import {
+  calendarsToStore,
+  storedCalendarSignIn,
+  toCalendarResponse,
+} from '../integrations/ical/credentials.ts'
+import { calendarAllowsPrivateAddresses, webcalAsHttps } from '../integrations/ical/fetch.ts'
 import { getCentralDb } from './central-db.ts'
 import { dashboardConfigError } from './dashboard-config.ts'
 import { type ItemIconIndex, rekeyItemIcons } from './item-icons.ts'
@@ -59,7 +67,7 @@ import { isOAuthAppConfigured } from './oauth-app-settings.ts'
 export type { HrZoneSecs, HrZoneSource, HrZoneThresholds }
 
 import type { SettingsUpdate } from '../db/settings.ts'
-import type { UserSettings } from '../db/types.ts'
+import type { CalendarConfig, UserSettings } from '../db/types.ts'
 export type { UserSettings }
 
 export type SettingsResponse = UserSettingsResponse & { error?: string }
@@ -255,7 +263,6 @@ const settingsWithDefaultsSchema = userSettingsResponseSchema.pick({
   onboarding_dismissed_at: true,
   onboarding_manual_done: true,
   report_import_mapping: true,
-  rescue_time_key: true,
   search_indexing: true,
   sensitivity_areas: true,
   sex: true,
@@ -287,6 +294,7 @@ export const getSearchIndexing = async (user: string): Promise<SearchIndexing> =
 const withDefaults = (settings: UserSettings) =>
   settingsWithDefaultsSchema.parse({
     ...settings,
+    calendars: settings.calendars?.map(toCalendarResponse),
     search_indexing: { ...defaultSearchIndexing, ...settings.search_indexing },
     strength_weight_step: effectiveStrengthWeightStep(
       settings.strength_weight_step,
@@ -333,6 +341,7 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     withingsConfigured,
     wahooToken,
     wahooConfigured,
+    nextcloudConnection,
   ] = await Promise.all([
     getSettings(user),
     getOAuthToken(user, 'oura'),
@@ -360,6 +369,7 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     isOAuthAppConfigured(centralDb, 'withings'),
     getOAuthToken(user, 'wahoo'),
     isOAuthAppConfigured(centralDb, 'wahoo'),
+    getNextcloudConnection(user),
   ])
   const { zones, source } = hrZonesFromSettings(settings)
   // Mirrors the client's credential order: an OAuth grant wins over a pasted token.
@@ -401,8 +411,10 @@ export const getSettingsResponse = async (user: string): Promise<SettingsRespons
     hr_zone_start_source: source,
     is_admin: isAdmin,
     lastfm_configured: !!lastFmApiKey,
+    nextcloud_connected: nextcloudConnection !== null,
     oura_configured: !!ouraClientId && !!ouraClientSecret,
     oura_connected: ouraToken !== null,
+    rescue_time_key_set: !!settings.rescue_time_key,
     strava_configured: !!stravaClientId && !!stravaClientSecret,
     strava_connected: hasAccessToken(stravaToken),
     success: true,
@@ -461,7 +473,9 @@ const buildErrorSettingsResponse = async (errorMessage: string): Promise<Setting
       refused: false,
     },
     garmin_session_connected: false,
+    nextcloud_connected: false,
     oura_connected: false,
+    rescue_time_key_set: false,
     strava_configured: false,
     withings_configured: false,
     withings_connected: false,
@@ -524,7 +538,7 @@ const holdTimerUpdate = (timer: UpdateSettingsInput['strength_hold_timer']): Par
  * hand choice, so the phone stops replacing it; clearing the zone follows the phone again.
  */
 const storedUpdates = (
-  data: UpdateSettingsInput,
+  data: ResolvedUpdate,
 ): {
   updates: Partial<UserSettings>
   clear: (keyof UserSettings)[]
@@ -532,7 +546,7 @@ const storedUpdates = (
 } => {
   const updates: Partial<UserSettings> = {}
   const clear: (keyof UserSettings)[] = []
-  const input: UpdateSettingsInput = { ...data, display_name: blankToNull(data.display_name) }
+  const input: ResolvedUpdate = { ...data, display_name: blankToNull(data.display_name) }
   for (const field of Object.keys(updateSettingsInputSchema.shape)) {
     if (!isStoredSettingsKey(field)) continue
     const value = input[field]
@@ -590,22 +604,42 @@ const CREDENTIAL_PROVIDERS: [keyof UpdateSettingsInput, string][] = [
   ['gravl_api_token', 'gravl'],
 ]
 
-const calendarUrls = (calendars: { url: string }[] | null | undefined): string =>
-  [...new Set((calendars ?? []).map((c) => c.url))].sort().join('\n')
+/** An update whose calendars are in their stored form: sign-ins resolved, kept URLs and passwords filled in. */
+type ResolvedUpdate = Omit<UpdateSettingsInput, 'calendars'> & { calendars?: CalendarConfig[] | null }
+
+const resolveCalendars = (
+  { calendars, ...data }: UpdateSettingsInput,
+  before: UserSettings | undefined,
+): { data: ResolvedUpdate } | { refusal: string } => {
+  if (!calendars) return { data: { ...data, ...(calendars === null && { calendars }) } }
+  const resolved = calendarsToStore(calendars, before?.calendars ?? [])
+  return 'refusal' in resolved ? resolved : { data: { ...data, calendars: resolved.calendars } }
+}
+
+const calendarSignIns = (calendars: CalendarConfig[] | null | undefined): string => {
+  const signIns = (calendars ?? []).map((calendar) => {
+    const { password, url, username } = storedCalendarSignIn(calendar)
+    return JSON.stringify([url, username, password])
+  })
+  return [...new Set(signIns)].sort().join('\n')
+}
 
 /**
  * The sync providers whose credentials an update sets or removes, so that their old refusals no longer stand.
- * Calendars count only when their URLs change: renaming one leaves a still-refused calendar's refusal standing.
+ * Calendars count only when a URL, user name or password changes: renaming one leaves a still-refused
+ * calendar's refusal standing.
  */
 export const syncProvidersWithNewCredentials = (
-  data: UpdateSettingsInput,
+  data: ResolvedUpdate,
   before?: Pick<UserSettings, 'calendars'>,
 ): string[] => [
   ...new Set(
     CREDENTIAL_PROVIDERS.filter(
       ([key]) =>
         data[key] !== undefined &&
-        (key !== 'calendars' || !before || calendarUrls(data.calendars) !== calendarUrls(before.calendars)),
+        (key !== 'calendars' ||
+          !before ||
+          calendarSignIns(data.calendars) !== calendarSignIns(before.calendars)),
     ).map(([, provider]) => provider),
   ),
 ]
@@ -677,14 +711,39 @@ const loadItemIconIndex = async (user: string): Promise<ItemIconIndex> => {
   }
 }
 
-/** Why an update the schema accepts is still refused: a broken dashboard, or Garmin zones chosen while none are stored. */
-const updateRefusal = async (user: string, data: UpdateSettingsInput): Promise<string | undefined> => {
+const sendsSignInInClear = ({ url, username }: CalendarConfig): boolean =>
+  !!username && URL.parse(webcalAsHttps(url))?.protocol === 'http:'
+
+/**
+ * Why an update the schema accepts is still refused: a broken dashboard, Garmin zones chosen while none are
+ * stored, a calendar sign-in that would be sent without https, or a calendar named like a synced
+ * Nextcloud one, whose events would mix with its own.
+ */
+const updateRefusal = async (user: string, data: ResolvedUpdate): Promise<string | undefined> => {
   const configError = data.dashboard && dashboardConfigError(data.dashboard)
   if (configError) return configError
   if (data.hr_zone_source === 'garmin' && !(await getSettings(user)).garmin_hr_zones) {
     return 'Garmin has not reported heart rate zones for this account'
   }
+  const inClear = !calendarAllowsPrivateAddresses() && data.calendars?.find(sendsSignInInClear)
+  if (inClear) return `The calendar ${inClear.name} has a sign-in, so its URL must use https`
+  if (data.calendars?.length) {
+    const nextcloudNames = new Set((await getNextcloudCalendars(user)).map(({ name }) => name))
+    const clash = data.calendars.find(({ name }) => nextcloudNames.has(name))
+    if (clash) return `Calendar names must be unique: ${clash.name} is a Nextcloud calendar`
+  }
   return undefined
+}
+
+const resolveUpdate = async (
+  user: string,
+  input: UpdateSettingsInput,
+  before: UserSettings | undefined,
+): Promise<{ data: ResolvedUpdate } | { refusal: string }> => {
+  const resolved = resolveCalendars(input, before)
+  if ('refusal' in resolved) return resolved
+  const refusal = await updateRefusal(user, resolved.data)
+  return refusal ? { refusal } : resolved
 }
 
 /**
@@ -715,14 +774,6 @@ export const validateAndUpdateSettings = async (
   if (!parsed.success) {
     return buildErrorSettingsResponse(parsed.error.issues.map((e) => e.message).join('; '))
   }
-  const refusal = await updateRefusal(user, parsed.data)
-  if (refusal) return buildErrorSettingsResponse(refusal)
-
-  const goalsError = await saveGoals(user, parsed.data.goals)
-  if (goalsError) return buildErrorSettingsResponse(goalsError)
-
-  const { updates, clear, staleDaysPatch } = storedUpdates(parsed.data)
-
   const hooks = touchedHooks(parsed.data, { onHrSettingsChanged, onProfileChanged })
   const needsBefore =
     hooks.onHrSettingsChanged ||
@@ -730,6 +781,15 @@ export const validateAndUpdateSettings = async (
     parsed.data.home_assistant_url !== undefined ||
     parsed.data.calendars !== undefined
   const before = needsBefore ? await getSettings(user) : undefined
+
+  const resolved = await resolveUpdate(user, parsed.data, before)
+  if ('refusal' in resolved) return buildErrorSettingsResponse(resolved.refusal)
+  const { data } = resolved
+
+  const goalsError = await saveGoals(user, data.goals)
+  if (goalsError) return buildErrorSettingsResponse(goalsError)
+
+  const { updates, clear, staleDaysPatch } = storedUpdates(data)
 
   if (
     before &&
@@ -741,7 +801,7 @@ export const validateAndUpdateSettings = async (
 
   const iconIndex = updates.item_icons ? await loadItemIconIndex(user) : undefined
   await upsertUserSettings(user, mergedUpdate(updates, clear, staleDaysPatch, iconIndex), clear)
-  const recredentialed = syncProvidersWithNewCredentials(parsed.data, before)
+  const recredentialed = syncProvidersWithNewCredentials(data, before)
   if (recredentialed.length > 0) await clearSyncAuthFailures(user, recredentialed)
 
   if (before) fireChangedHooks(user, before, applyUpdate(before, updates, clear), hooks)

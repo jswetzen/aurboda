@@ -6,6 +6,7 @@ import {
   isUsernameTaken,
   signupGateRefusal,
 } from './account-signup.ts'
+import { createSignupBudget, RATE_LIMITS } from './rate-limit.ts'
 
 const setup = ({
   mode = 'open',
@@ -24,13 +25,18 @@ const setup = ({
     },
     createToken: (u: string) => `token-${u}`,
     invitationAuth: {
-      validateInvitationToken: (t: string) =>
-        t === 'good' ? { valid: true } : t === 'old' ? { expired: true, valid: false } : { valid: false },
+      validateInvitationToken: async (t: string) =>
+        ({
+          cancelled: { cancelled: true, valid: false },
+          good: { valid: true },
+          old: { expired: true, valid: false },
+        })[t] ?? { valid: false },
     },
     log: { error: vi.fn(), info: vi.fn() },
     makeNewUserDb: vi.fn(async () => {}),
     notifyAdmins: vi.fn(),
     roleExists: async (u: string) => roles.includes(u),
+    signupBudget: createSignupBudget(() => 0),
     signupProfile: { setDisplayName: vi.fn(async () => {}), setEmail: vi.fn(async () => {}) },
   } as unknown as AccountSignupDeps
   return deps
@@ -70,6 +76,7 @@ describe('createAccount', () => {
     [{ mode: 'closed' }, {}, 403, 'Signup is currently closed'],
     [{ mode: 'invite_only' }, {}, 403, 'An invitation is required to sign up'],
     [{ mode: 'invite_only' }, { invitation: 'old' }, 403, 'Invitation has expired'],
+    [{ mode: 'invite_only' }, { invitation: 'cancelled' }, 403, 'This invitation has been cancelled'],
     [{ mode: 'invite_only' }, { invitation: 'bad' }, 403, 'Invalid invitation'],
     [{}, { username: 'Ada' }, 400, expect.stringContaining('Username must be')],
     [{}, { username: 'admin' }, 400, 'This username is reserved'],
@@ -90,6 +97,18 @@ describe('createAccount', () => {
     expect(await createAccount(deps, { invitation: 'good', password: 'pw', username: 'ada' })).toMatchObject({
       ok: true,
     })
+  })
+
+  test('without budget left it is refused with the wait, and nothing is made', async () => {
+    const deps = setup()
+    for (let i = 0; i < RATE_LIMITS.signups_total.capacity; i++) deps.signupBudget.take()
+    expect(await createAccount(deps, { password: 'pw', username: 'ada' })).toEqual({
+      error: 'Signups are temporarily limited. Try again in 120 seconds.',
+      ok: false,
+      retry_after_seconds: 120,
+      status: 429,
+    })
+    expect(deps.makeNewUserDb).not.toHaveBeenCalled()
   })
 
   test('a role created meanwhile is 409, any other failure throws', async () => {

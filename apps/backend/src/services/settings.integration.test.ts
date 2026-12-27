@@ -14,6 +14,7 @@ import {
   upsertSyncState,
 } from '../db/index.ts'
 import { getUserSettings, upsertUserSettings } from '../db/settings.ts'
+import { calendarRef } from '../integrations/ical/credentials.ts'
 import { cleanTestDb, getTestUser, startTestDb, stopTestDb } from '../test/db-test-helper.ts'
 import { dayKey, shiftDayKey } from './day-keys.ts'
 import { getGoalHistory } from './goal-history.ts'
@@ -211,6 +212,30 @@ describe('validateAndUpdateSettings (integration)', () => {
     expect(all.sync_stale_days.lastfm).toBe(3)
     expect((await getUserSettings(user))?.sync_stale_days).toBeUndefined()
   })
+
+  test('a calendar URL and password are stored, kept by a list sent back without them, and never returned', async () => {
+    const user = getTestUser()
+    const home = { name: 'Home', url: 'https://cloud.example.org/home.ics', username: 'alice' }
+    await validateAndUpdateSettings(user, { calendars: [{ ...home, password: 's3cret' }] })
+
+    const work = { name: 'Work', url: 'https://cal.example.org/work.ics' }
+    const result = await validateAndUpdateSettings(user, {
+      calendars: [{ name: 'Home', username: 'alice' }, work],
+    })
+
+    expect((await getUserSettings(user))?.calendars).toEqual([{ ...home, password: 's3cret' }, work])
+    expect(result.calendars).toEqual([
+      {
+        host: 'cloud.example.org',
+        name: 'Home',
+        password_set: true,
+        ref: calendarRef(home.url),
+        username: 'alice',
+      },
+      { host: 'cal.example.org', name: 'Work', password_set: false, ref: calendarRef(work.url) },
+    ])
+  })
+
   test("a new source key clears that source's stored sync refusal", async () => {
     const user = getTestUser()
     const refused = new Date('2026-11-01T10:00:00Z')

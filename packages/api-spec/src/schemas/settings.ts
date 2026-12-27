@@ -115,7 +115,7 @@ export const syncIntervalsSchema = z
   .record(
     z.string().meta({
       description:
-        'Provider name (gravl, garmin, oura, rescuetime, lastfm, calendar, home_assistant, weather, dropbox, withings, wahoo) or "default"',
+        'Provider name (gravl, garmin, oura, rescuetime, lastfm, calendar, home_assistant, weather, dropbox, withings, wahoo, nextcloud) or "default"',
     }),
     z.number().int().min(5).max(1440).meta({ description: 'Poll interval in minutes (5–1440)' }),
   )
@@ -160,19 +160,89 @@ export const itemIconsSchema = z.record(z.string(), z.string()).meta({
   id: 'ItemIcons',
 })
 
+const calendarRefPattern = z
+  .string()
+  .regex(/^[0-9a-f]{16}$/, { message: 'A calendar ref is 16 lowercase hex characters' })
+
 export const calendarConfigSchema = z
   .object({
     name: z.string().min(1).meta({ description: 'Display name for the calendar' }),
-    url: z.string().url().meta({ description: 'ICS URL for the calendar' }),
+    ref: calendarRefPattern.meta({
+      description:
+        'Identifies the stored calendar without revealing its address: 16 hex characters derived from its URL, which stay the same as long as the URL does. Send it back in an update to keep this calendar.',
+    }),
+    host: z.string().meta({
+      description:
+        'Host name of the ICS URL, with its port if any; empty when the stored URL has none. The settings API never returns the URL itself, since a private calendar address is enough to read the calendar.',
+    }),
+    username: z.string().optional().meta({ description: 'User name the calendar is fetched with' }),
+    password_set: z.boolean().default(false).meta({
+      description: 'Whether a password is stored (the settings API never returns the password itself)',
+    }),
   })
   .meta({ id: 'CalendarConfig' })
 
 export type CalendarConfig = z.infer<typeof calendarConfigSchema>
 
 export const calendarsSchema = z.array(calendarConfigSchema).meta({
-  description: 'Calendar ICS URL configurations',
+  description:
+    'The calendars added by ICS URL, by name, host and `ref`; the URLs and passwords are never returned. The list can be sent back as it is in an update, which keeps them.',
   id: 'Calendars',
 })
+
+export const calendarConfigInputSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .meta({ description: 'Display name for the calendar, different from the other calendars' }),
+    url: z.string().url().optional().meta({
+      description:
+        'ICS URL for the calendar. Write-only: never returned by the settings API. Left out keeps the stored URL of the calendar that has this `ref` and name, or this name when `ref` is left out too, and is refused when no stored calendar matches. A user name and password in it (https://user:pass@host/…) are moved to `username` and `password` when those are left out.',
+    }),
+    ref: calendarRefPattern.optional().meta({
+      description:
+        "The `ref` the settings answer gives for a stored calendar, which says whose URL to keep when `url` is left out. The name must be that calendar's too. Needed only when several stored calendars share a name; ignored when `url` is given.",
+    }),
+    username: z
+      .string()
+      .trim()
+      .max(255)
+      .refine((value) => !value.includes(':'), { message: 'A calendar user name cannot contain a colon' })
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          'User name for a calendar that asks for a sign-in (HTTP Basic Auth). Left out, empty or null means none, which also drops the stored password.',
+      }),
+    password: z.string().max(1024).nullable().optional().meta({
+      description:
+        'Password for the user name; for Nextcloud, an app password. Write-only: never returned by the settings API. Left out or empty keeps the stored password of the calendar with the same URL (also one kept by leaving `url` out) and user name; null removes it. Changing the URL or the user name without giving the password drops the stored one.',
+    }),
+  })
+  .refine(({ password, username }) => !password || !!username, {
+    message: 'A calendar password needs a user name',
+    path: ['password'],
+  })
+  .meta({ id: 'CalendarConfigInput' })
+
+export type CalendarConfigInput = z.infer<typeof calendarConfigInputSchema>
+
+export const calendarsInputSchema = z
+  .array(calendarConfigInputSchema)
+  .superRefine((calendars, ctx) => {
+    const names = calendars.map(({ name }) => name)
+    const repeated = new Set(names.filter((name, index) => names.indexOf(name) !== index))
+    for (const name of repeated) {
+      ctx.addIssue({ code: 'custom', message: `Calendar names must be unique: ${name}` })
+    }
+  })
+  .meta({
+    description:
+      'The whole list of calendars: a calendar left out is removed. A calendar already stored needs only its name, `ref` and user name, which keeps its URL and password. Names must be unique, since stored events are told apart by calendar name.',
+    id: 'CalendarsInput',
+  })
 
 export type TagMappings = z.infer<typeof tagMappingsSchema>
 
@@ -401,8 +471,9 @@ export const updateSettingsInputSchema = z
     birth_date: birthDateSchema.nullable().optional().meta({
       description: 'Birth date (set to null to clear)',
     }),
-    calendars: calendarsSchema.nullable().optional().meta({
-      description: 'Calendar ICS URL configurations (set to null to clear all)',
+    calendars: calendarsInputSchema.nullable().optional().meta({
+      description:
+        'The whole list of calendars, each with a unique name, an ICS URL and an optional user name and password (set to null to clear all). A calendar left out is removed. One sent without its URL keeps the stored URL of the calendar with its `ref` and name (or only its name, when `ref` is left out too), and one sent without its password keeps the stored password while its URL and user name are the same.',
     }),
     dashboard: dashboardConfigSchema.nullable().optional().meta({
       description: 'Dashboard configuration (set to null to reset to defaults)',
@@ -487,7 +558,8 @@ export const updateSettingsInputSchema = z
         'The column mapping the lab report import remembers from the last import (set to null to forget it)',
     }),
     rescue_time_key: rescueTimeKeySchema.nullable().optional().meta({
-      description: 'RescueTime API key (set to null to clear)',
+      description:
+        'RescueTime API key (set to null to clear). Write-only: the settings answer only says whether one is set, as `rescue_time_key_set`.',
     }),
     search_indexing: searchIndexingSchema.partial().strict().optional().meta({
       description:
@@ -690,7 +762,10 @@ export type GarminDataSources = z.infer<typeof garminDataSourcesSchema>
 export const userSettingsResponseSchema = baseResponseSchema
   .extend({
     birth_date: z.string().nullable().default(null).meta({ description: 'Birth date in YYYY-MM-DD format' }),
-    calendars: calendarsSchema.default([]).meta({ description: 'Calendar ICS URL configurations' }),
+    calendars: calendarsSchema.default([]).meta({
+      description:
+        'The calendars added by ICS URL, by name, host and `ref`; the URLs and passwords are never returned. The list can be sent back as it is in an update, which keeps them.',
+    }),
     dashboard: dashboardConfigSchema
       .nullable()
       .default(null)
@@ -834,7 +909,9 @@ export const userSettingsResponseSchema = baseResponseSchema
       description:
         'The column mapping of the last spreadsheet import of lab reports, to start the next one from (null before the first)',
     }),
-    rescue_time_key: z.string().nullable().default(null).meta({ description: 'RescueTime API key' }),
+    rescue_time_key_set: z.boolean().default(false).meta({
+      description: 'Whether a RescueTime API key is stored (the settings API never returns the key itself)',
+    }),
     strava_connected: z
       .boolean()
       .default(false)
@@ -857,6 +934,10 @@ export const userSettingsResponseSchema = baseResponseSchema
     wahoo_configured: z.boolean().default(false).meta({
       description: 'Whether a Wahoo app is configured on the server (enables "Connect Wahoo")',
     }),
+    nextcloud_connected: z
+      .boolean()
+      .default(false)
+      .meta({ description: 'Whether a Nextcloud account is connected' }),
     search_indexing: searchIndexingSchema.default({ ...defaultSearchIndexing }).meta({
       description: 'Which kinds of your public pages search engines may index (all false by default)',
     }),

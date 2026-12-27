@@ -7,10 +7,12 @@ import {
   adminUsersResponseSchema,
   adminUserUsageQuerySchema,
   adminUserUsageResponseSchema,
+  cancelInvitationsResponseSchema,
   createInvitationBodySchema,
   invitationResponseSchema,
   updateAdminSettingsBodySchema,
 } from '../schemas/admin.ts'
+import { baseResponseSchema } from '../schemas/common.ts'
 import {
   importJobResponseSchema,
   importJobsQuerySchema,
@@ -87,6 +89,22 @@ export const paths: ZodOpenApiPathsObject = {
       },
       security: [{ bearerAuth: [] }],
       summary: 'Create an invitation',
+      tags: ['Auth'],
+    },
+  },
+  '/admin/invitations/cancel': {
+    post: {
+      description:
+        'Cancel every invitation created so far: none of them can be used to sign up any more. Invitations created afterwards work. Admin-only.',
+      responses: {
+        200: {
+          content: { 'application/json': { schema: cancelInvitationsResponseSchema } },
+          description: 'The invitations are cancelled',
+        },
+        403: notAdmin,
+      },
+      security: [{ bearerAuth: [] }],
+      summary: 'Cancel the outstanding invitations',
       tags: ['Auth'],
     },
   },
@@ -194,6 +212,26 @@ export const paths: ZodOpenApiPathsObject = {
       },
       security: [{ bearerAuth: [] }],
       summary: "Get a user's usage",
+      tags: ['Auth'],
+    },
+  },
+  '/admin/users/{username}/sessions/revoke-all': {
+    post: {
+      description:
+        "End every session of a user: every browser and the Android app must sign in again. The user's API tokens, MCP sign-ins and Health Bridge devices keep working. For the admin's own account it ends the calling session too. Written to the user's audit log and the admin's. Admin-only.",
+      requestParams: {
+        path: z.object({ username: z.string().meta({ description: 'Username' }) }),
+      },
+      responses: {
+        200: {
+          content: { 'application/json': { schema: baseResponseSchema } },
+          description: "The user's sessions are ended",
+        },
+        404: errorResponse('User not found'),
+        409: errorResponse('The account has no account record to store the change on'),
+      },
+      security: [{ bearerAuth: [] }],
+      summary: 'Sign a user out everywhere',
       tags: ['Auth'],
     },
   },

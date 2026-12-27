@@ -22,8 +22,9 @@ export type SourceSettings = Pick<
   | 'home_assistant_token_set'
   | 'home_assistant_url'
   | 'lastfm_username'
+  | 'nextcloud_connected'
   | 'oura_connected'
-  | 'rescue_time_key'
+  | 'rescue_time_key_set'
   | 'strava_connected'
   | 'wahoo_connected'
   | 'weather_enabled'
@@ -66,7 +67,7 @@ const hasProductivity = (activity: RecentSourceActivity, source: string, isMobil
   )
 
 const rescueTimeState = ({ settings, activity }: DataSourceSignals): SourceState => {
-  if (!settings.rescue_time_key) return { detail: 'Not configured', status: 'not_set_up' }
+  if (!settings.rescue_time_key_set) return { detail: 'Not configured', status: 'not_set_up' }
   return hasProductivity(activity, 'rescuetime')
     ? { detail: 'Data syncing', status: 'active' }
     : { detail: 'Configured, no recent data', status: 'configured' }
@@ -106,6 +107,7 @@ const sourceStates: Record<DataSourceId, (signals: DataSourceSignals) => SourceS
   lastfm: lastFmState,
   mpris: ({ activity }) =>
     activeIf(activity.media_plays, 'Data received in the last 7 days', 'No data in the last 7 days'),
+  nextcloud: ({ settings }) => connected(settings.nextcloud_connected),
   oura: ({ settings }) => connected(settings.oura_connected),
   owntracks: ({ activity }) =>
     activeIf(

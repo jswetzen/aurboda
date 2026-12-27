@@ -3,6 +3,7 @@ package net.aurboda.widget
 import net.aurboda.WidgetGoalProgress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -148,19 +149,16 @@ class GoalsWidgetModelTest {
     }
 
     @Test
-    fun `the tone tells a target goal on its way from one that arrived`() {
-        assertEquals(GoalTone.ON_THE_WAY, goalTone(weight()))
-        assertEquals(GoalTone.MET, goalTone(weight(status = "reached")))
+    fun `a target goal is blue until it is reached`() {
+        assertEquals(COLOR_ON_THE_WAY, goalColor(weight()))
+        assertEquals(COLOR_MET, goalColor(weight(status = "reached")))
     }
 
     @Test
-    fun `the tone of other goals follows min and max`() {
-        assertEquals(GoalTone.BELOW_MIN, goalTone(zone()))
-        assertEquals(GoalTone.MET, goalTone(zone(min = 4500.0)))
-        assertEquals(GoalTone.MET, goalTone(zone(min = null, max = 4500.0)))
-        assertEquals(GoalTone.OVER_MAX, goalTone(zone(min = 300.0, max = 600.0)))
-        assertEquals(GoalTone.BELOW_MIN, goalTone(zone(min = 5000.0, max = 6000.0)))
-        assertEquals(GoalTone.MET, goalTone(zone(min = null)))
+    fun `the colour of other goals follows min and max`() {
+        val goal = zone(min = 9000.0)
+        assertEquals(goalProgressColor(goal.min, goal.max, goal.current), goalColor(goal))
+        assertEquals(COLOR_OVER_MAX, goalColor(zone(min = 300.0, max = 600.0)))
     }
 
     @Test
@@ -188,5 +186,57 @@ class GoalsWidgetModelTest {
     @Test
     fun `a target goal without data shows no value`() {
         assertEquals("–", goalValueText(weight(current = 0.0, progress = null, status = "no_data")))
+    }
+
+    @Test
+    fun `below the minimum the bar goes from orange to yellow`() {
+        assertEquals(0xFFF97316.toInt(), goalProgressColor(min = 200.0, max = null, current = 0.0))
+        assertEquals(0xFFF2930F.toInt(), goalProgressColor(min = 200.0, max = null, current = 100.0))
+        assertEquals(0xFFEAB308.toInt(), goalProgressColor(min = 200.0, max = null, current = 199.9))
+    }
+
+    @Test
+    fun `closeness is measured against the minimum also when there is a maximum`() {
+        assertEquals(0xFFF2930F.toInt(), goalProgressColor(min = 200.0, max = 400.0, current = 100.0))
+    }
+
+    @Test
+    fun `a negative value is as far away as nothing done`() {
+        assertEquals(COLOR_BELOW_MIN_FAR, goalProgressColor(min = 200.0, max = null, current = -5.0))
+    }
+
+    @Test
+    fun `a goal at or above its minimum is green`() {
+        assertEquals(COLOR_MET, goalProgressColor(min = 200.0, max = null, current = 200.0))
+        assertEquals(COLOR_MET, goalProgressColor(min = 200.0, max = null, current = 500.0))
+        assertEquals(COLOR_MET, goalProgressColor(min = 200.0, max = 400.0, current = 200.0))
+        assertEquals(COLOR_MET, goalProgressColor(min = 200.0, max = 400.0, current = 400.0))
+        assertEquals(COLOR_MET, goalProgressColor(min = 0.0, max = null, current = 0.0))
+    }
+
+    @Test
+    fun `a goal below a minimum of zero or less is below, in the middle`() {
+        assertEquals(0xFFF2930F.toInt(), goalProgressColor(min = -1.0, max = null, current = -2.0))
+        assertEquals(0xFFF2930F.toInt(), goalProgressColor(min = 0.0, max = null, current = -1.0))
+    }
+
+    @Test
+    fun `a max-only goal is green until it is passed`() {
+        assertEquals(COLOR_MET, goalProgressColor(min = null, max = 2.0, current = 1.0))
+        assertEquals(COLOR_OVER_MAX, goalProgressColor(min = null, max = 2.0, current = 3.0))
+    }
+
+    @Test
+    fun `a goal over its maximum is red`() {
+        assertEquals(COLOR_OVER_MAX, goalProgressColor(min = 200.0, max = 400.0, current = 401.0))
+    }
+
+    @Test
+    fun `no colour below the minimum is the met green or the over-max red`() {
+        for (current in 0..199) {
+            val color = goalProgressColor(min = 200.0, max = null, current = current.toDouble())
+            assertNotEquals(COLOR_MET, color)
+            assertNotEquals(COLOR_OVER_MAX, color)
+        }
     }
 }

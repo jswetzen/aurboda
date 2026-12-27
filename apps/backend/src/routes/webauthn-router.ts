@@ -32,18 +32,20 @@ import { randomBytes, randomUUID } from 'node:crypto'
 
 import type { Auth } from '../auth.ts'
 import type { CentralDb } from '../services/central-db.ts'
-import type { InvitationAuth } from '../services/invitation.ts'
 import type { LoginMethodCounter } from '../services/login-methods.ts'
 import type { WebAuthnService } from '../services/webauthn.ts'
 import type { AnyMiddleware, TypedRouter } from '../typed-router.ts'
 
 import { RESERVED_USERNAMES } from '../api/auth-routes.ts'
+import { sendTooManyRequests } from '../api/rate-limit-middleware.ts'
 import { sessionOnly } from '../api/session-only.ts'
 import { dropUserDb, makeNewUserDb, query } from '../db/index.ts'
 import { insertWebAuthnCredential } from '../db/webauthn.ts'
 import { recordNewAccount } from '../services/account-plan.ts'
+import { type InvitationAuth, invitationRefusalMessage } from '../services/invitation.ts'
 import { LAST_LOGIN_METHOD_ERROR } from '../services/login-methods.ts'
 import { notifier, notifyAdminsOfSignup } from '../services/notifications.ts'
+import { type SignupBudget, tooManySignupsMessage } from '../services/rate-limit.ts'
 import { defaultSignupProfileDeps, saveSignupProfile } from '../services/signup-profile.ts'
 import { typedRouter } from '../typed-router.ts'
 import { validateBody } from '../validation.ts'
@@ -56,6 +58,7 @@ interface WebAuthnRouterDeps {
   auth: Auth
   centralDb: CentralDb
   invitationAuth: InvitationAuth
+  signupBudget: SignupBudget
   userDb: Client
   /** Refuses deleting the last passkey of an account that has no other way to log in. */
   loginMethods?: LoginMethodCounter
@@ -71,6 +74,7 @@ export const createWebAuthnRouter = ({
   auth,
   centralDb,
   invitationAuth,
+  signupBudget,
   userDb,
   loginMethods,
   recordPasskeyCount,
@@ -107,10 +111,11 @@ export const createWebAuthnRouter = ({
             .json({ error: 'An invitation is required to sign up', success: false, options_json: '' })
           return
         }
-        const validation = invitationAuth.validateInvitationToken(invitation)
+        const validation = await invitationAuth.validateInvitationToken(invitation)
         if (!validation.valid) {
-          const errorMsg = validation.expired ? 'Invitation has expired' : 'Invalid invitation'
-          res.status(403).json({ error: errorMsg, success: false, options_json: '' })
+          res
+            .status(403)
+            .json({ error: invitationRefusalMessage(validation), success: false, options_json: '' })
           return
         }
       }
@@ -174,6 +179,14 @@ export const createWebAuthnRouter = ({
         return
       }
 
+      // Before anything is stored, so a refusal has nothing to roll back; every exit below without an
+      // account gives it back.
+      const budget = signupBudget.take()
+      if (!budget.allowed) {
+        const wait = budget.retry_after_seconds
+        return sendTooManyRequests(res, wait, tooManySignupsMessage(wait))
+      }
+
       const logRollbackFailure = (step: string, err: unknown) =>
         console.error(
           `Signup rollback ${step} failed; manual cleanup may be needed for username "${username}":`,
@@ -188,6 +201,7 @@ export const createWebAuthnRouter = ({
       try {
         await centralDb.insertWebAuthnUserHandle(username, userHandleUuid)
       } catch (err) {
+        signupBudget.giveBack()
         const code = (err as { code?: string }).code
         if (code === '23505') {
           console.warn('WebAuthn signup: username already taken at insert time:', username)
@@ -212,6 +226,7 @@ export const createWebAuthnRouter = ({
       try {
         await makeNewUserDb(userDb, username, randomPassword)
       } catch (err) {
+        signupBudget.giveBack()
         if ((err as { code?: string }).code === '42710') {
           console.warn('WebAuthn signup: role already exists at create time:', username)
           await centralDb
@@ -245,6 +260,7 @@ export const createWebAuthnRouter = ({
           transports: credential.transports,
         })
       } catch (err) {
+        signupBudget.giveBack()
         console.error('Failed to persist credential during signup; rolling back:', err)
         await dropUserDb(userDb, username).catch((e) => logRollbackFailure('dropUserDb', e))
         await centralDb
