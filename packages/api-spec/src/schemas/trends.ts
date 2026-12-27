@@ -180,7 +180,7 @@ export const trendDailyValueSchema = z
   .object({
     date: z.string().meta({ description: 'Date in YYYY-MM-DD format' }),
     outlier: z
-      .literal(true)
+      .boolean()
       .optional()
       .meta({ description: 'Set when outlier_threshold left the day out of the trend' }),
     value: z.number().meta({ description: "Average of the day's samples" }),
