@@ -60,7 +60,7 @@ import {
   pickOverrideWinner,
   type TimeSeriesPoint,
 } from '../db/index.ts'
-import { httpError } from '../http-error.ts'
+import { httpError, logHiddenError, routeErrorMessage } from '../http-error.ts'
 import { firstActivityFeatures } from '../services/activity-features.ts'
 import { activityPeopleOf, refusalBody } from '../services/activity-people.ts'
 import { listRunningActivities, startActivity, stopActivity } from '../services/activity-timers.ts'
@@ -414,9 +414,11 @@ export const createActivitiesRouter = (
 
       let fitActivities
       try {
-        fitActivities = await parseFitBuffer(file.buffer.buffer as ArrayBuffer)
+        const { buffer, byteLength, byteOffset } = file.buffer
+        fitActivities = await parseFitBuffer(buffer.slice(byteOffset, byteOffset + byteLength) as ArrayBuffer)
       } catch (error) {
-        throw httpError(400, error instanceof Error ? error.message : 'Failed to parse FIT file')
+        logHiddenError('POST /activities/upload-fit', error)
+        throw httpError(400, routeErrorMessage(error, 'Failed to parse FIT file'))
       }
 
       const results: NonNullable<AddActivityResponse['data']>[] = []

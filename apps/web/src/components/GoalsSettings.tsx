@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'preact/hooks'
 
 import { fetchActivityTypeDefinitions, type Goal, updateUserSettings } from '../state/api'
+import { localDateKey } from '../utils/chart-range'
 import { measurableTypes } from '../utils/measures'
 import { metricLabels } from '../utils/metricLabels'
 import { newId } from '../utils/uuid'
@@ -10,6 +11,15 @@ import { newMeasureGoal } from './measureGoalEdits'
 import { MeasureGoalFields } from './MeasureGoalFields'
 import { type SaveStatus, SaveStatusIndicator } from './SaveStatusIndicator'
 import { SettingsSection } from './SettingsSection'
+import {
+  type GoalDraft,
+  isTargetGoal,
+  newWeightGoal,
+  type TargetGoalDraft,
+  validateTarget,
+  withSavedStart,
+} from './targetGoalEdits'
+import { TargetGoalFields } from './TargetGoalFields'
 import './GoalsSettings.css'
 
 interface GoalsSettingsProps {
@@ -50,7 +60,8 @@ const fromDisplayValue = (metric: string, displayValue: string): number | undefi
   return num
 }
 
-const validateGoal = (goal: Goal): string | null => {
+const validateGoal = (goal: GoalDraft): string | null => {
+  if (isTargetGoal(goal)) return validateTarget(goal.target, localDateKey(new Date()))
   if (goal.min === undefined && goal.max === undefined) {
     return 'At least one of Min or Max is required'
   }
@@ -69,16 +80,18 @@ const validateGoal = (goal: Goal): string | null => {
   return null
 }
 
+const isValidGoal = (goal: GoalDraft): goal is Goal => validateGoal(goal) === null
+
 const allGoalsValid = (goals: Goal[]): boolean => {
   return goals.every((g) => validateGoal(g) === null)
 }
 
 // Local goal state for editing (allows invalid intermediate states)
-type LocalGoal = Goal & {
+type LocalGoal = GoalDraft & {
   isNew?: boolean // Track if this is a newly added goal not yet saved
 }
 
-const stripIsNew = ({ isNew: _, ...goal }: LocalGoal): Goal => goal
+const stripIsNew = ({ isNew: _, ...goal }: LocalGoal): GoalDraft => goal
 
 export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
   const queryClient = useQueryClient()
@@ -112,6 +125,7 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
 
   const mutation = useMutation({
     mutationFn: updateUserSettings,
+    scope: { id: 'goals' },
     onError: () => {
       setSaveStatus({ status: 'idle' })
     },
@@ -122,8 +136,9 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
       queryClient.setQueryData(['userSettings'], data)
       void queryClient.invalidateQueries({ queryKey: ['userSettings'] })
       void queryClient.invalidateQueries({ queryKey: ['goalsProgress'] })
+      void queryClient.invalidateQueries({ queryKey: ['goalHistory'] })
       setSaveStatus({ status: 'saved', time: new Date() })
-      setLocalGoals((local) => local.map((g) => ({ ...g, isNew: false })))
+      setLocalGoals((local) => local.map((g) => ({ ...withSavedStart(g, data.goals ?? []), isNew: false })))
     },
   })
 
@@ -165,7 +180,7 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
       return
     }
 
-    const goalsToSave: Goal[] = list.filter((g) => validateGoal(g) === null).map(stripIsNew)
+    const goalsToSave: Goal[] = list.map(stripIsNew).filter(isValidGoal)
 
     const savedGoal = goals.find((g) => g.id === goalId)
     if (savedGoal && JSON.stringify(goalToValidate) === JSON.stringify(savedGoal)) {
@@ -201,6 +216,12 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
     if (goal) setLocalGoals((local) => [...local, { ...goal, isNew: true }])
   }
 
+  const withTargetEdit = (goalId: string, edit: (goal: TargetGoalDraft) => TargetGoalDraft) =>
+    localGoals.map((g) => (g.id === goalId && isTargetGoal(g) ? { ...edit(g), isNew: g.isNew } : g))
+
+  const handleAddWeightGoal = () =>
+    setLocalGoals((local) => [...local, { ...newWeightGoal(newId()), isNew: true }])
+
   const handleAddGoal = () => {
     const newGoal: LocalGoal = {
       goal_type: 'metric',
@@ -234,7 +255,10 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
       const [removed] = newGoals.splice(fromIndex, 1)
       newGoals.splice(toIndex, 0, removed)
 
-      const goalsToSave: Goal[] = newGoals.filter((g) => !g.isNew && validateGoal(g) === null).map(stripIsNew)
+      const goalsToSave: Goal[] = newGoals
+        .filter((g) => !g.isNew)
+        .map(stripIsNew)
+        .filter(isValidGoal)
 
       if (goalsToSave.length > 0) {
         // Use setTimeout to avoid calling mutation during render
@@ -295,7 +319,7 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
     <SettingsSection
       title="Goals"
       class="goals-section"
-      description="Set targets for metrics, or for measures of activities such as an exercise's best e1RM, over a rolling time window. Goals are saved automatically when valid. Drag goals to reorder them for the widget."
+      description="Set targets for metrics, or for measures of activities such as an exercise's best e1RM, over a rolling time window, or a target weight for your trend to reach. Goals are saved automatically when valid. Drag goals to reorder them for the widget."
       headerExtra={
         <div class="add-goal-buttons">
           <button type="button" class="add-goal-button" onClick={handleAddGoal}>
@@ -310,10 +334,13 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
           >
             + Measure goal
           </button>
+          <button type="button" class="add-goal-button" onClick={handleAddWeightGoal}>
+            + Weight goal
+          </button>
         </div>
       }
       isEmpty={localGoals.length === 0}
-      emptyMessage={'No goals set. Click "+ Metric goal" or "+ Measure goal" to create one.'}
+      emptyMessage={'No goals set. Click "+ Metric goal", "+ Measure goal" or "+ Weight goal" to create one.'}
     >
       <SaveStatusIndicator state={saveStatus} />
       {mutation.isError && (
@@ -323,7 +350,7 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
       )}
 
       <div class="goals-list">
-        {/* eslint-disable-next-line complexity -- handles the metric, trend and measure goal forms */}
+        {/* eslint-disable-next-line complexity -- handles the metric, trend, target and measure goal forms */}
         {localGoals.map((goal) => {
           const validationError = validateGoal(goal)
           const isInvalid = validationError !== null
@@ -350,6 +377,13 @@ export function GoalsSettings({ goals, initialGoal }: GoalsSettingsProps) {
                   onEdit={(edit) => handleMeasureEdit(goal.id, edit)}
                   onBoundChange={(field, value) => handleFieldChange(goal.id, field, value)}
                   onBoundBlur={() => handleFieldBlur(goal.id)}
+                />
+              ) : isTargetGoal(goal) ? (
+                <TargetGoalFields
+                  goal={goal}
+                  onEdit={(edit) => setLocalGoals(withTargetEdit(goal.id, edit))}
+                  onCommit={(edit) => commitGoals(goal.id, withTargetEdit(goal.id, edit))}
+                  onBlur={() => handleFieldBlur(goal.id)}
                 />
               ) : goal.goal_type === 'trend' ? (
                 <>

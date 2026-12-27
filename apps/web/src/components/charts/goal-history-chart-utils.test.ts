@@ -1,12 +1,16 @@
 import { describe, expect, test } from 'vitest'
 
 import {
+  clipPlan,
+  dayColor,
   dayLabel,
   dayTooltip,
   monthLabel,
   monthTooltip,
   statusColor,
   statusLabel,
+  trendLineColor,
+  yDomainAround,
   yDomainTop,
 } from './goal-history-chart-utils'
 
@@ -87,5 +91,50 @@ describe('monthTooltip', () => {
         partial: true,
       }),
     ).toBe('Nov 2026 (so far): 4 of 5 days on target')
+  })
+})
+
+describe('a target goal', () => {
+  const day = { date: '2026-10-12', partial: false, status: 'over' as const, value: 82.3 }
+  const format = (v: number) => `${v} kg`
+
+  test('a day on the way is neutral, not over', () => {
+    expect(dayTooltip(day, format, true)).toBe('Oct 12: 82.3 kg · not at target yet')
+    expect(dayTooltip({ ...day, status: 'met' }, format, true)).toBe('Oct 12: 82.3 kg · at target')
+    expect(dayColor('over', true)).toBe(trendLineColor)
+    expect(dayColor('below', true)).toBe(trendLineColor)
+    expect(dayColor('met', true)).toBe(statusColor.met)
+    expect(dayColor('over', false)).toBe(statusColor.over)
+  })
+
+  test('the y axis fits the values with some room', () => {
+    const [low, high] = yDomainAround([78, 85, 81])
+    expect(low).toBeCloseTo(77.3)
+    expect(high).toBeCloseTo(85.7)
+    expect(yDomainAround([78])).toEqual([77, 79])
+    expect(yDomainAround([0.5, 20])[0]).toBe(0)
+  })
+
+  describe('clipPlan', () => {
+    const plan = { date: '2026-10-21', start_date: '2026-10-01', start_value: 85, value: 75 }
+
+    test('inside the range it is whole', () => {
+      expect(clipPlan(plan, '2026-09-01', '2026-11-01')).toEqual([
+        { date: '2026-10-01', value: 85 },
+        { date: '2026-10-21', value: 75 },
+      ])
+    })
+
+    test('is cut at both ends of the range', () => {
+      expect(clipPlan(plan, '2026-10-03', '2026-10-11')).toEqual([
+        { date: '2026-10-03', value: 84 },
+        { date: '2026-10-11', value: 80 },
+      ])
+    })
+
+    test('outside the range there is none', () => {
+      expect(clipPlan(plan, '2026-10-21', '2026-11-01')).toBeUndefined()
+      expect(clipPlan(plan, '2026-08-01', '2026-10-01')).toBeUndefined()
+    })
   })
 })

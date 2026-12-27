@@ -12,6 +12,7 @@ import {
   type AdminUserUsageResponse,
   type AdminUsersResponse,
   type BaseResponse,
+  type CancelInvitationsResponse,
   type CreateInvitationBody,
   createInvitationBodySchema,
   type AdminUserPlanResponse,
@@ -19,6 +20,7 @@ import {
   deleteAccountBodySchema,
   type FederationDeliveryFailuresResponse,
   type InvitationResponse,
+  NO_ACCOUNT_RECORD_ERROR,
   type PublicTagBlockResponse,
   type PublicTagBlocksResponse,
   type PublicTagHiddenPostResponse,
@@ -44,11 +46,14 @@ import type { PublicTagModeration } from '../services/public-tag-moderation.ts'
 import type { PublicTagActions } from '../services/public-tags.ts'
 import type { TokenBucketLimiter } from '../services/rate-limit.ts'
 import type { RelayActions } from '../services/relays.ts'
+import type { SessionRevocation } from '../services/session-revocation.ts'
 
 import { limitBy } from '../api/rate-limit-middleware.ts'
+import { sessionOnly } from '../api/session-only.ts'
 import { readGarminPersonalKeyEnabled } from '../integrations/garmin/source.ts'
 import { accountDeletionStatus } from '../services/account-deletion.ts'
 import { readBillingSettings } from '../services/account-plan.ts'
+import { auditInfo } from '../services/audit-log.ts'
 import { listFederationDeliveryFailures } from '../services/central-federation-delivery.ts'
 import { testEmail } from '../services/email-templates.ts'
 import { isSmtpConfigured, readSmtpSettings } from '../services/email.ts'
@@ -97,6 +102,8 @@ export const createAdminRouter = (
   postUpdates?: PostUpdateResender,
   publicTagModeration?: PublicTagModeration,
   email?: { mailer: Pick<Mailer, 'send'>; testLimiter: TokenBucketLimiter },
+  sessionRevocation?: Pick<SessionRevocation, 'signOutUser'>,
+  audit: typeof auditInfo = auditInfo,
 ): TypedRouter => {
   const router = typedRouter()
   const readSettings = async (): Promise<AdminSettingsResponse> => {
@@ -132,6 +139,7 @@ export const createAdminRouter = (
       wahooClientId,
       wahooClientSecret,
       wahooWebhookToken,
+      invitationsCancelledAt,
     ] = await Promise.all([
       centralDb.getSignupMode(),
       centralDb.getAdminCount(),
@@ -164,6 +172,7 @@ export const createAdminRouter = (
       centralDb.getServerSetting('wahoo_client_id'),
       centralDb.getServerSetting('wahoo_client_secret'),
       centralDb.getServerSetting('wahoo_webhook_token'),
+      centralDb.getServerSetting('invitations_cancelled_at'),
     ])
     return {
       admin_count: adminCount,
@@ -184,6 +193,7 @@ export const createAdminRouter = (
       gravl_client_id_set: !!gravlClientId,
       gravl_client_secret_set: !!gravlClientSecret,
       gravl_redirect_uri: redirectUris.gravl,
+      invitations_cancelled_at: invitationsCancelledAt,
       lastfm_api_key_set: !!lastFmApiKey,
       oura_client_id_set: !!ouraClientId,
       oura_client_secret_set: !!ouraClientSecret,
@@ -235,6 +245,7 @@ export const createAdminRouter = (
     '/settings',
     authMiddleware,
     adminMiddleware,
+    sessionOnly,
     validateBody(updateAdminSettingsBodySchema),
     // eslint-disable-next-line complexity -- sequential independent setting updates
     async (req, res) => {
@@ -395,18 +406,35 @@ export const createAdminRouter = (
     '/invitations',
     authMiddleware,
     adminMiddleware,
+    sessionOnly,
     validateBody(createInvitationBodySchema),
     async (req, res) => {
       const { expiry_hours } = req.body
       const token = invitationAuth.createInvitationToken(expiry_hours)
-      const expiresAt = invitationAuth.getTokenExpiry(token)
+      const expiresAt = invitationAuth.getTokenExpiry(token)!.toISOString()
+      await audit(req.user!, 'settings', 'Created an invitation', { expires_at: expiresAt })
 
       res.json({
-        expires_at: expiresAt!.toISOString(),
+        expires_at: expiresAt,
         success: true,
         token,
         url: `${webHost}/signup?invite=${encodeURIComponent(token)}`,
       })
+    },
+  )
+
+  router.post<Record<string, never>, CancelInvitationsResponse>(
+    '/invitations/cancel',
+    authMiddleware,
+    adminMiddleware,
+    sessionOnly,
+    async (req, res) => {
+      const cancelledAt = new Date().toISOString()
+      await centralDb.setServerSetting('invitations_cancelled_at', cancelledAt)
+      await audit(req.user!, 'settings', 'Cancelled the outstanding invitations', {
+        cancelled_at: cancelledAt,
+      })
+      res.json({ cancelled_at: cancelledAt, success: true })
     },
   )
 
@@ -456,6 +484,7 @@ export const createAdminRouter = (
       '/users/:username',
       authMiddleware,
       adminMiddleware,
+      sessionOnly,
       validateBody(deleteAccountBodySchema),
       async (req, res) => {
         const result = await deleteAccount(req.params.username, {
@@ -467,6 +496,23 @@ export const createAdminRouter = (
           return
         }
         res.json({ success: true })
+      },
+    )
+  }
+
+  if (sessionRevocation) {
+    router.post<{ username: string }, BaseResponse>(
+      '/users/:username/sessions/revoke-all',
+      authMiddleware,
+      adminMiddleware,
+      sessionOnly,
+      async (req, res) => {
+        const result = await sessionRevocation.signOutUser(req.params.username, req.user!)
+        if (result.ok) return res.json({ success: true })
+        if (result.error === 'not_found') {
+          return res.status(404).json({ error: 'User not found', success: false })
+        }
+        res.status(409).json({ error: NO_ACCOUNT_RECORD_ERROR, success: false })
       },
     )
   }

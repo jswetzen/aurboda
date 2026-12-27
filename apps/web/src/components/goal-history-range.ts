@@ -5,7 +5,7 @@ import type {
   GoalHistorySummary,
 } from '@aurboda/api-spec'
 
-import { statusLabel } from './charts/goal-history-chart-utils'
+import { statusLabel, targetStatusLabel } from './charts/goal-history-chart-utils'
 
 export const goalHistoryRanges = ['30d', '90d', '1y'] as const
 
@@ -23,7 +23,9 @@ const rangeQueries: Record<GoalHistoryRange, GoalHistoryQuery> = {
   '90d': { bucket: 'day', lookback_days: 90 },
 }
 
-export const rangeToQuery = (range: GoalHistoryRange): GoalHistoryQuery => rangeQueries[range]
+/** A target goal's way to its target is a daily line at every range, never months of days on target. */
+export const rangeToQuery = (range: GoalHistoryRange, isTarget = false): GoalHistoryQuery =>
+  isTarget ? { ...rangeQueries[range], bucket: 'day' } : rangeQueries[range]
 
 export const parseRange = (s?: string): GoalHistoryRange => goalHistoryRanges.find((r) => r === s) ?? '30d'
 
@@ -31,12 +33,15 @@ export const summaryText = (
   summary: GoalHistorySummary,
   bucket: GoalHistoryBucket,
   todayStatus?: GoalDayStatus,
+  isTarget = false,
 ): string => {
   const parts = [
     `On target ${summary.days_met} of ${summary.days_total} day${summary.days_total === 1 ? '' : 's'}`,
   ]
-  if (summary.days_over > 0) parts.push(`${summary.days_over} over`)
-  if (bucket === 'day' && todayStatus) parts.push(`today so far: ${statusLabel(todayStatus)}`)
+  if (summary.days_over > 0 && !isTarget) parts.push(`${summary.days_over} over`)
+  if (bucket === 'day' && todayStatus) {
+    parts.push(`today so far: ${(isTarget ? targetStatusLabel : statusLabel)(todayStatus)}`)
+  }
   return parts.join(' · ')
 }
 

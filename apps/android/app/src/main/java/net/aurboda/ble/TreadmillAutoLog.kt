@@ -1,6 +1,7 @@
 package net.aurboda.ble
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -11,11 +12,13 @@ import net.aurboda.PendingActivityPayload
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToLong
 
 const val AUTO_LOG_PAUSE_LIMIT_MS = 5 * 60_000L
 const val AUTO_LOG_MIN_MOVING_MS = 60_000L
 const val AUTO_LOG_MAX_STEP_MS = 10_000L
+const val AUTO_LOG_OUTCOME_SHOWN_MS = 24 * 60 * 60_000L
 const val AUTO_LOG_RUNNING_KMH = 6.5f
 const val AUTO_LOG_RUNNING_SHARE = 0.2
 const val TREADMILL_RUN_TYPE = "running_treadmill"
@@ -45,9 +48,26 @@ data class FinishedTreadmillSession(
   val distance_meters: Double,
 )
 
+/** What was done with a session that qualified for an activity. [logged] means queued, not yet sent. */
+@Serializable
+data class TreadmillSessionOutcome(
+  val start_millis: Long,
+  val end_millis: Long,
+  val moving_millis: Long,
+  val fast_millis: Long,
+  val distance_meters: Double,
+  val logged: Boolean,
+)
+
 data class AutoLogStep(
   val session: TreadmillSession?,
   val finished: FinishedTreadmillSession? = null,
+)
+
+/** The open sessions by the treadmill's device address, and those the step ended. */
+data class AutoLogSteps(
+  val sessions: Map<String, TreadmillSession>,
+  val finished: List<FinishedTreadmillSession> = emptyList(),
 )
 
 private fun TreadmillSession.finish() =
@@ -115,6 +135,41 @@ fun onTreadmillTick(
 
 fun onTreadmillGone(session: TreadmillSession?): AutoLogStep = AutoLogStep(null, session?.finish())
 
+private fun Map<String, TreadmillSession>.after(
+  address: String,
+  step: AutoLogStep,
+) = AutoLogSteps(
+  sessions = if (step.session == null) this - address else this + (address to step.session),
+  finished = listOfNotNull(step.finished),
+)
+
+private fun Map<String, TreadmillSession>.eachAfter(step: (TreadmillSession) -> AutoLogStep): AutoLogSteps =
+  entries.fold(AutoLogSteps(this)) { steps, (address, session) ->
+    val next = steps.sessions.after(address, step(session))
+    next.copy(finished = steps.finished + next.finished)
+  }
+
+fun onTreadmillSpeed(
+  sessions: Map<String, TreadmillSession>,
+  address: String,
+  timestampMillis: Long,
+  kmh: Float,
+): AutoLogSteps = sessions.after(address, onTreadmillSpeed(sessions[address], timestampMillis, kmh))
+
+fun onTreadmillsTick(
+  sessions: Map<String, TreadmillSession>,
+  nowMillis: Long,
+): AutoLogSteps = sessions.eachAfter { onTreadmillTick(it, nowMillis) }
+
+fun onTreadmillGone(
+  sessions: Map<String, TreadmillSession>,
+  address: String,
+): AutoLogSteps = sessions.after(address, onTreadmillGone(sessions[address]))
+
+fun onTreadmillsGone(sessions: Map<String, TreadmillSession>): AutoLogSteps = sessions.eachAfter { onTreadmillGone(it) }
+
+fun earliestStart(sessions: Map<String, TreadmillSession>): Long? = sessions.values.minOfOrNull { it.start_millis }
+
 fun treadmillActivityType(finished: FinishedTreadmillSession): String =
   if (finished.moving_millis > 0 && finished.fast_millis >= finished.moving_millis * AUTO_LOG_RUNNING_SHARE) {
     TREADMILL_RUN_TYPE
@@ -122,8 +177,10 @@ fun treadmillActivityType(finished: FinishedTreadmillSession): String =
     TREADMILL_WALK_TYPE
   }
 
+private fun FinishedTreadmillSession.movedLongEnough(): Boolean = moving_millis >= AUTO_LOG_MIN_MOVING_MS
+
 fun autoLoggedTreadmillActivity(finished: FinishedTreadmillSession): PendingActivityPayload? {
-  if (finished.moving_millis < AUTO_LOG_MIN_MOVING_MS) return null
+  if (!finished.movedLongEnough()) return null
   val metres = finished.distance_meters.roundToLong()
   return PendingActivityPayload(
     activity_type = treadmillActivityType(finished),
@@ -133,25 +190,118 @@ fun autoLoggedTreadmillActivity(finished: FinishedTreadmillSession): PendingActi
   )
 }
 
+fun treadmillSessionOutcome(
+  finished: FinishedTreadmillSession,
+  logged: Boolean,
+): TreadmillSessionOutcome? =
+  if (!finished.movedLongEnough()) {
+    null
+  } else {
+    TreadmillSessionOutcome(
+      start_millis = finished.start_millis,
+      end_millis = finished.end_millis,
+      moving_millis = finished.moving_millis,
+      fast_millis = finished.fast_millis,
+      distance_meters = finished.distance_meters,
+      logged = logged,
+    )
+  }
+
+fun TreadmillSessionOutcome.finished() =
+  FinishedTreadmillSession(
+    start_millis = start_millis,
+    end_millis = end_millis,
+    moving_millis = moving_millis,
+    fast_millis = fast_millis,
+    distance_meters = distance_meters,
+  )
+
+/** The outcome once the user logs it, with the activity to queue. Null when it is logged already. */
+fun loggedNow(outcome: TreadmillSessionOutcome): Pair<TreadmillSessionOutcome, PendingActivityPayload>? =
+  if (outcome.logged) {
+    null
+  } else {
+    autoLoggedTreadmillActivity(outcome.finished())?.let { outcome.copy(logged = true) to it }
+  }
+
+fun shownOutcomes(
+  outcomes: List<TreadmillSessionOutcome>,
+  nowMillis: Long,
+): List<TreadmillSessionOutcome> =
+  outcomes
+    .filter { nowMillis - it.end_millis <= AUTO_LOG_OUTCOME_SHOWN_MS }
+    .sortedBy { it.end_millis }
+
+/** Sessions still to log are kept, while only the latest logged one is confirmed. */
+fun outcomesAfterSession(
+  outcomes: List<TreadmillSessionOutcome>,
+  ended: TreadmillSessionOutcome,
+  nowMillis: Long,
+): List<TreadmillSessionOutcome> = shownOutcomes(outcomes, nowMillis).filterNot { it.logged } + ended
+
+/** Null when [missed] is logged already or no longer in [outcomes], so a second tap logs nothing. */
+fun outcomesAfterLogging(
+  outcomes: List<TreadmillSessionOutcome>,
+  missed: TreadmillSessionOutcome,
+): Pair<List<TreadmillSessionOutcome>, PendingActivityPayload>? {
+  val index = outcomes.indexOf(missed)
+  if (index < 0) return null
+  val (logged, payload) = loggedNow(missed) ?: return null
+  return outcomes.mapIndexed { i, outcome -> if (i == index) logged else outcome } to payload
+}
+
+private fun clockTime(
+  time: Instant,
+  zone: ZoneId,
+): String = DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(time)
+
+private fun distanceText(distanceMeters: Double): String? {
+  val metres = distanceMeters.roundToLong()
+  return when {
+    metres <= 0 -> null
+    metres < 1_000 -> "$metres m"
+    else -> String.format(Locale.ROOT, "%.2f km", metres / 1_000.0)
+  }
+}
+
+fun autoLogOutcomeText(
+  outcome: TreadmillSessionOutcome,
+  zone: ZoneId,
+): String {
+  val start = clockTime(Instant.ofEpochMilli(outcome.start_millis), zone)
+  val end = clockTime(Instant.ofEpochMilli(outcome.end_millis), zone)
+  val distance = distanceText(outcome.distance_meters)
+  if (!outcome.logged) {
+    val covered = distance?.let { " ($it)" }.orEmpty()
+    return "A treadmill session from $start to $end$covered was not logged, because Log activity automatically was off."
+  }
+  val activity = if (treadmillActivityType(outcome.finished()) == TREADMILL_RUN_TYPE) "treadmill run" else "walk"
+  return "Logged a $activity, $start to $end${distance?.let { ", $it" }.orEmpty()}."
+}
+
 fun autoLogCaption(
   since: Instant?,
   zone: ZoneId,
 ): String =
   if (since != null) {
-    "Activity running since ${DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(since)}"
+    "Activity running since ${clockTime(since, zone)}"
   } else {
     "Starts when the belt moves. Ends at disconnect or after a 5 minute pause."
   }
 
 private const val PREFS_NAME = "treadmill_auto_log"
 private const val KEY_ENABLED = "enabled"
-private const val KEY_OPEN_SESSION = "open_session"
+private const val KEY_OPEN_SESSIONS = "open_sessions"
+private const val KEY_OUTCOMES = "outcomes"
+
+/** Where versions with one session for all treadmills kept it, without an address. */
+private const val KEY_LEGACY_OPEN_SESSION = "open_session"
 private const val AUTO_LOG_TAG = "TreadmillAutoLogPrefs"
 
 object TreadmillAutoLogPrefs {
   private val json = Json { ignoreUnknownKeys = true }
 
-  fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, false)
+  fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, true)
 
   fun setEnabled(
     context: Context,
@@ -160,27 +310,79 @@ object TreadmillAutoLogPrefs {
     prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
   }
 
-  fun openSession(context: Context): TreadmillSession? {
-    val raw = prefs(context).getString(KEY_OPEN_SESSION, null) ?: return null
+  /** A session stored by an older version comes back under the address "", which no treadmill feeds, so the tick ends it. */
+  fun openSessions(context: Context): Map<String, TreadmillSession> {
+    val prefs = prefs(context)
+    val raw = prefs.getString(KEY_OPEN_SESSIONS, null)
+    val legacy = prefs.getString(KEY_LEGACY_OPEN_SESSION, null)
     return try {
-      json.decodeFromString<TreadmillSession>(raw)
+      when {
+        raw != null -> json.decodeFromString<Map<String, TreadmillSession>>(raw)
+        legacy != null -> mapOf("" to json.decodeFromString<TreadmillSession>(legacy))
+        else -> emptyMap()
+      }
     } catch (e: Exception) {
-      Log.e(AUTO_LOG_TAG, "Failed to parse the open treadmill session", e)
-      null
+      Log.e(AUTO_LOG_TAG, "Failed to parse the open treadmill sessions", e)
+      emptyMap()
     }
   }
 
-  fun saveOpenSession(
+  fun saveOpenSessions(
     context: Context,
-    session: TreadmillSession?,
+    sessions: Map<String, TreadmillSession>,
   ) {
-    val editor = prefs(context).edit()
-    if (session == null) {
-      editor.remove(KEY_OPEN_SESSION)
+    val editor = prefs(context).edit().remove(KEY_LEGACY_OPEN_SESSION)
+    if (sessions.isEmpty()) {
+      editor.remove(KEY_OPEN_SESSIONS)
     } else {
-      editor.putString(KEY_OPEN_SESSION, json.encodeToString(session))
+      editor.putString(KEY_OPEN_SESSIONS, json.encodeToString(sessions))
     }
     editor.apply()
+  }
+
+  fun outcomes(context: Context): List<TreadmillSessionOutcome> {
+    val raw = prefs(context).getString(KEY_OUTCOMES, null) ?: return emptyList()
+    return try {
+      json.decodeFromString<List<TreadmillSessionOutcome>>(raw)
+    } catch (e: Exception) {
+      Log.e(AUTO_LOG_TAG, "Failed to parse the treadmill sessions' outcomes", e)
+      emptyList()
+    }
+  }
+
+  fun saveOutcomes(
+    context: Context,
+    outcomes: List<TreadmillSessionOutcome>,
+  ) {
+    val editor = prefs(context).edit()
+    if (outcomes.isEmpty()) {
+      editor.remove(KEY_OUTCOMES)
+    } else {
+      editor.putString(KEY_OUTCOMES, json.encodeToString(outcomes))
+    }
+    editor.apply()
+  }
+
+  fun pruneOutcomes(
+    context: Context,
+    nowMillis: Long,
+  ): List<TreadmillSessionOutcome> {
+    val stored = outcomes(context)
+    val shown = shownOutcomes(stored, nowMillis)
+    if (shown.size != stored.size) saveOutcomes(context, shown)
+    return shown
+  }
+
+  /** Returns the call that stops it, which holds the listener: SharedPreferences keeps listeners only weakly. */
+  fun observeOutcomes(
+    context: Context,
+    onChange: () -> Unit,
+  ): () -> Unit {
+    val prefs = prefs(context)
+    val listener =
+      SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == KEY_OUTCOMES) onChange() }
+    prefs.registerOnSharedPreferenceChangeListener(listener)
+    return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
   }
 
   private fun prefs(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

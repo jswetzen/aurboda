@@ -1,4 +1,10 @@
-import type { GoalProgress, MetricGoalProgress, MetricType } from '@aurboda/api-spec'
+import type {
+  GoalProgress,
+  MetricGoalProgress,
+  MetricType,
+  TrendGoalTarget,
+  TrendGoalTargetProgress,
+} from '@aurboda/api-spec'
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -6,7 +12,7 @@ import type { MergedActivity } from '../db/types.ts'
 
 import * as db from '../db/index.ts'
 import * as customMetrics from './custom-metrics.ts'
-import { getGoalsProgress, measureGoalValues, toWidgetProgress } from './goals.ts'
+import { getGoalsProgress, goalsProgressIn, measureGoalValues, toWidgetProgress } from './goals.ts'
 import * as measureSeries from './queries/activity-measure-series.ts'
 import * as settings from './settings.ts'
 import * as trends from './trends.ts'
@@ -17,6 +23,7 @@ vi.mock('../db', () => ({
   getDailyAggregateValues: vi.fn(),
   getGoals: vi.fn(),
   getHrZoneSecs: vi.fn(),
+  getLatestTimeSeriesValue: vi.fn(),
   getRawDailySum: vi.fn(),
 }))
 
@@ -630,6 +637,111 @@ const measured = (startIso: string, measures: Record<string, number>): measureSe
   } as MergedActivity,
   id: startIso,
   measures,
+})
+
+describe('target goal progress', () => {
+  const goal = {
+    aggregation: 'mean' as const,
+    display_period: 'daily' as const,
+    goal_type: 'trend' as const,
+    half_life_days: 7,
+    id: 'g-weight',
+    pattern: 'weight',
+    source_type: 'metric' as const,
+    target: { start_date: '2025-06-01', start_value: 62, value: 50 },
+  }
+  const now = new Date('2026-02-02T12:00:00Z')
+  const history = [
+    { date: '2026-01-02', value: 61 },
+    { date: '2026-02-02', value: 60 },
+  ]
+  const run = async (target: TrendGoalTarget = goal.target, pattern = 'weight') => {
+    vi.mocked(db.getLatestTimeSeriesValue).mockResolvedValue(1.7)
+    vi.mocked(trends.getTrend).mockResolvedValue({
+      aggregation: 'mean',
+      current_value: 60,
+      display_period: 'daily',
+      display_unit: 'kg',
+      half_life_days: 7,
+      history,
+      lookback_days: 90,
+      pattern,
+      source_type: 'metric',
+    })
+    const [progress] = await goalsProgressIn('u', { goals: [{ ...goal, pattern, target }], now, tz: 'UTC' })
+    return progress!
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  test('carries the target apart from min and max, with the notes the height gives', async () => {
+    const progress = await run()
+    expect(progress.min).toBeUndefined()
+    expect(progress.max).toBeUndefined()
+    expect(progress).toMatchObject({
+      current: 60,
+      target: { notes: [{ code: 'low_bmi', level: 'warning' }], remaining: 10, value: 50 },
+    })
+    expect(trends.getTrend).toHaveBeenCalledWith('u', expect.objectContaining({ lookback_days: 90 }))
+  })
+
+  test('reads the trend back to the start date while the start value is missing', async () => {
+    await run({ start_date: '2025-06-01', value: 50 })
+    expect(trends.getTrend).toHaveBeenCalledWith('u', expect.objectContaining({ lookback_days: 246 }))
+  })
+
+  test('reads the height for a weight goal only', async () => {
+    await run(goal.target, 'resting_heart_rate')
+    expect(db.getLatestTimeSeriesValue).not.toHaveBeenCalled()
+  })
+})
+
+describe('toWidgetProgress for a target goal', () => {
+  const progress = (target: Partial<TrendGoalTargetProgress>, pattern = 'weight') =>
+    toWidgetProgress({
+      current: 82.3,
+      display_period: 'daily',
+      display_unit: 'kg',
+      goal_type: 'trend',
+      id: 'g-weight',
+      pattern,
+      source_type: 'metric',
+      target: { notes: [], progress: 0.4, status: 'projected', value: 78, ...target },
+    })
+
+  test('is flat, without min or max, titled by the metric', () => {
+    expect(
+      progress({ projection: { earliest: '2027-03-03', expected: '2027-03-20', latest: '2027-04-20' } }),
+    ).toEqual({
+      current: 82.3,
+      id: 'g-weight',
+      losing_tomorrow: 0,
+      max: undefined,
+      min: undefined,
+      projected_earliest: '2027-03-03',
+      projected_latest: '2027-04-20',
+      target_progress: 0.4,
+      target_status: 'projected',
+      target_value: 78,
+      title: 'Weight',
+      unit: 'kg',
+    })
+  })
+
+  test('an open-ended projection has no latest day, a reached goal no projection', () => {
+    const open = progress({ projection: { earliest: '2027-03-03', expected: '2027-03-20' } })
+    expect(open.projected_earliest).toBe('2027-03-03')
+    expect(open).not.toHaveProperty('projected_latest')
+    const reached = progress({ progress: 1, status: 'reached' })
+    expect(reached.target_status).toBe('reached')
+    expect(reached).not.toHaveProperty('projected_earliest')
+  })
+
+  test('a custom metric keeps its name', () => {
+    expect(progress({}, 'waist_cm').title).toBe('waist_cm')
+  })
 })
 
 describe('measureGoalValues', () => {

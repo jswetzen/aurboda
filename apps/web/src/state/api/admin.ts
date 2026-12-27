@@ -11,6 +11,7 @@ import type {
   AdminUserUsageResponse,
   AdminUsersResponse,
   BaseResponse,
+  CancelInvitationsResponse,
   DeleteAccountBody,
   FederationDeliveryFailure,
   FederationDeliveryFailuresResponse,
@@ -79,6 +80,16 @@ export const generateInvitation = async (expiryHours?: number): Promise<Invitati
   }
 }
 
+export const cancelInvitations = async (): Promise<Date> => {
+  const { token } = auth.value
+  const response = await axios.post<CancelInvitationsResponse>(
+    `${API_URL}/admin/invitations/cancel`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
+  return new Date(response.data.cancelled_at)
+}
+
 export const fetchAdminUsers = async (): Promise<AdminUserOverview[]> => {
   const { token } = auth.value
   const response = await axios.get<AdminUsersResponse>(`${API_URL}/admin/users`, {
@@ -104,6 +115,16 @@ export const deleteAdminUser = async (username: string, body: DeleteAccountBody)
     data: body,
     headers: { Authorization: `Bearer ${token}` },
   })
+}
+
+/** Ends every session of a user; their API tokens and MCP clients keep working. Admin-only. */
+export const revokeAdminUserSessions = async (username: string): Promise<void> => {
+  const { token } = auth.value
+  await axios.post<BaseResponse>(
+    `${API_URL}/admin/users/${encodeURIComponent(username)}/sessions/revoke-all`,
+    {},
+    { headers: { Authorization: `Bearer ${token}` } },
+  )
 }
 
 /** Changes a user's plan, paid-until date, trial end or note. Admin-only. */

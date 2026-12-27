@@ -42,6 +42,11 @@ data class WidgetGoalProgress(
     @SerialName(value = "streak_days") val streakDays: Int? = null,
     @SerialName(value = "streak_state") val streakState: String? = null,
     @SerialName(value = "streak_needed_today") val streakNeededToday: Double? = null,
+    @SerialName(value = "target_value") val targetValue: Double? = null,
+    @SerialName(value = "target_progress") val targetProgress: Double? = null,
+    @SerialName(value = "target_status") val targetStatus: String? = null,
+    @SerialName(value = "projected_earliest") val projectedEarliest: String? = null,
+    @SerialName(value = "projected_latest") val projectedLatest: String? = null,
 )
 
 @Serializable
@@ -99,7 +104,6 @@ suspend fun fetchGoalsProgress(
 
         if (response.status == HttpStatusCode.OK) {
             val body = response.bodyAsText()
-            Log.d("DataApi", "Goals progress response: $body")
             val parsed = appJson.decodeFromString<WidgetGoalsProgressResponse>(body)
             DataResult.Success(parsed)
         } else {
@@ -191,7 +195,7 @@ suspend fun postActivity(
             DataResult.Success(parsed)
         } else {
             val errorBody = response.bodyAsText()
-            Log.e("DataApi", "Add activity error: ${response.status} - $errorBody")
+            Log.e("DataApi", "Add activity error: ${response.status}")
             writeError(response.status, errorBody)
         }
     } catch (e: Exception) {
@@ -221,7 +225,7 @@ suspend fun postMetric(
             DataResult.Success(parsed)
         } else {
             val errorBody = response.bodyAsText()
-            Log.e("DataApi", "Add metric error: ${response.status} - $errorBody")
+            Log.e("DataApi", "Add metric error: ${response.status}")
             writeError(response.status, errorBody)
         }
     } catch (e: Exception) {
@@ -262,7 +266,7 @@ suspend fun postEntityComment(
             DataResult.Success(Unit)
         } else {
             val errorBody = response.bodyAsText()
-            Log.e("DataApi", "Add comment error: ${response.status} - $errorBody")
+            Log.e("DataApi", "Add comment error: ${response.status}")
             writeError(response.status, errorBody)
         }
     } catch (e: Exception) {
@@ -606,7 +610,7 @@ suspend fun deleteActivityById(
             DataResult.Success(Unit)
         } else {
             val errorBody = response.bodyAsText()
-            Log.e("DataApi", "Delete activity error: ${response.status} - $errorBody")
+            Log.e("DataApi", "Delete activity error: ${response.status}")
             writeError(response.status, errorBody)
         }
     } catch (e: CancellationException) {
@@ -655,7 +659,7 @@ private suspend fun timerActivityWrite(
             val data = appJson.decodeFromString<TimerActivityResponse>(body).data
             if (data?.id != null) DataResult.Success(data) else DataResult.Error("No activity in the answer", response.status.value)
         } else {
-            Log.e("DataApi", "Timer $what error: ${response.status} - $body")
+            Log.e("DataApi", "Timer $what error: ${response.status}")
             writeError(response.status, body)
         }
     } catch (e: CancellationException) {

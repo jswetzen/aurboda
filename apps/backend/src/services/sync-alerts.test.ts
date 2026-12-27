@@ -32,6 +32,7 @@ const disconnected: SyncAlertSettings = {
   },
   garmin_personal_key: { available: true, connected: false, expires_at: null, refused: false },
   garmin_session_connected: false,
+  nextcloud_connected: false,
   gravl_connection: null,
   home_assistant_entity_id: null,
   home_assistant_token_set: false,
@@ -39,7 +40,7 @@ const disconnected: SyncAlertSettings = {
   lastfm_configured: true,
   lastfm_username: null,
   oura_connected: false,
-  rescue_time_key: null,
+  rescue_time_key_set: false,
   strava_connected: false,
   withings_connected: false,
   sync_stale_days: effectiveSyncStaleDays({}),
@@ -49,7 +50,7 @@ const disconnected: SyncAlertSettings = {
 const settingsWith = (patch: Partial<SyncAlertSettings>): SyncAlertSettings => ({ ...disconnected, ...patch })
 
 const everythingConnected = settingsWith({
-  calendars: [{ name: 'Work', url: 'https://example.com/work.ics' }],
+  calendars: [{ name: 'Work', host: 'example.com', password_set: false, ref: '0123456789abcdef' }],
   garmin_connected: true,
   garmin_session_connected: true,
   gravl_connection: 'oauth',
@@ -58,7 +59,7 @@ const everythingConnected = settingsWith({
   home_assistant_url: 'https://ha.example.org',
   lastfm_username: 'listener',
   oura_connected: true,
-  rescue_time_key: 'key',
+  rescue_time_key_set: true,
   strava_connected: true,
 })
 
@@ -171,6 +172,18 @@ describe('authFailureStarts', () => {
     expect(authFailureStarts({ refusedGrants, settings: disconnected, syncAuthFailures: [] })).toEqual({})
   })
 
+  it('maps a refused Nextcloud sync to nextcloud while Nextcloud is connected', () => {
+    const syncAuthFailures = [{ auth_failed_at: t1, data_type: 'calendars', provider: 'nextcloud' }]
+    expect(
+      authFailureStarts({
+        refusedGrants: [],
+        settings: settingsWith({ nextcloud_connected: true }),
+        syncAuthFailures,
+      }),
+    ).toEqual({ nextcloud: t1 })
+    expect(authFailureStarts({ refusedGrants: [], settings: disconnected, syncAuthFailures })).toEqual({})
+  })
+
   it('maps a refused Wahoo grant to wahoo while Wahoo is connected', () => {
     const refusedGrants = [{ provider: 'wahoo', refused_at: t1 }]
     expect(
@@ -210,7 +223,9 @@ describe('authFailureStarts', () => {
           { provider: 'oura', refused_at: t1 },
           { provider: 'garmin', refused_at: t1 },
         ],
-        settings: settingsWith({ calendars: [{ name: 'Home', url: 'https://example.com/home.ics' }] }),
+        settings: settingsWith({
+          calendars: [{ name: 'Home', host: 'example.com', password_set: false, ref: '0123456789abcdef' }],
+        }),
         syncAuthFailures: [
           { auth_failed_at: t1, data_type: 'workouts', provider: 'gravl' },
           { auth_failed_at: t1, data_type: 'Work', provider: 'calendar' },

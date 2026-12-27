@@ -51,8 +51,45 @@ const {
   leaveChallenge,
   parsePublicChallenge,
   previewChallenge,
+  sameEndpointOwner,
   specFromChallengeDocument,
 } = await import('./challenge-federation.ts')
+
+describe('sameEndpointOwner', () => {
+  const registered = 'https://peer.example/api/challenge-data/bob/tok'
+
+  test.each([
+    ['the same URL', registered],
+    ['another token', 'https://peer.example/api/challenge-data/bob/tok2'],
+    ['a trailing slash', 'https://peer.example/api/challenge-data/bob/tok2/'],
+    ['the default port spelled out', 'https://peer.example:443/api/challenge-data/bob/tok2'],
+  ])('accepts %s', (_label, posted) => {
+    expect(sameEndpointOwner(registered, posted)).toBe(true)
+    expect(sameEndpointOwner(posted, registered)).toBe(true)
+  })
+
+  test.each([
+    ['another user', 'https://peer.example/api/challenge-data/mallory/tok'],
+    ['another user through ..', 'https://peer.example/api/challenge-data/bob/../mallory/tok'],
+    ['an encoded slash in the token', 'https://peer.example/api/challenge-data/bob/..%2Fmallory%2Ftok'],
+    ['an encoded backslash in the token', 'https://peer.example/api/challenge-data/bob/..%5Cmallory%5ctok'],
+    ['another host', 'https://evil.example/api/challenge-data/bob/tok'],
+    ['another host behind userinfo', 'https://peer.example@evil.example/api/challenge-data/bob/tok'],
+    ['another scheme', 'http://peer.example/api/challenge-data/bob/tok'],
+    ['another port', 'https://peer.example:8443/api/challenge-data/bob/tok'],
+    ['a query', 'https://peer.example/api/challenge-data/bob/tok?user=mallory'],
+    ['the QuantPub shape', 'https://peer.example/api/public/bob/challenge-entries/tok'],
+    ['a bare origin', 'https://peer.example'],
+    ['no URL', 'not a url'],
+  ])('refuses %s', (_label, posted) => {
+    expect(sameEndpointOwner(registered, posted)).toBe(false)
+  })
+
+  test('refuses anything when nothing usable is registered', () => {
+    expect(sameEndpointOwner(null, registered)).toBe(false)
+    expect(sameEndpointOwner('not a url', 'not a url')).toBe(false)
+  })
+})
 
 describe('canonicalChallengeUrl', () => {
   test('drops the query, the fragment, trailing slashes and a default port', () => {
@@ -485,6 +522,49 @@ describe('joinChallenge on a QuantPub host', () => {
         join_token: 'jt',
       }),
     )
+  })
+})
+
+describe('a challenge host that cannot be reached', () => {
+  const challengeUrl = 'https://qs.example/u/freja/nov'
+  const webHost = 'https://home.example'
+  const join = () =>
+    joinChallenge({ apiBaseUrl: 'https://home.example/api', challengeUrl, user: 'ola', webHost })
+  const preview = () => previewChallenge({ challengeUrl, webHost })
+
+  test.each([
+    ['join', join, 'Failed to join challenge', 'Joining the challenge at https://qs.example failed:'],
+    [
+      'preview',
+      preview,
+      'Failed to read the challenge',
+      'Reading the challenge at https://qs.example failed:',
+    ],
+  ])('%s hides a network error and logs it', async (_name, run, message, label) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const refused = Object.assign(new Error('connect ECONNREFUSED 10.0.3.7:443'), {
+      code: 'ECONNREFUSED',
+      syscall: 'connect',
+    })
+    vi.mocked(safeFetch.safeFetchGet).mockRejectedValue(refused)
+
+    await expect(run()).rejects.toMatchObject({ kind: 'federation', message })
+    expect(logged.mock.calls).toEqual([[label, refused]])
+    logged.mockRestore()
+  })
+
+  test.each([
+    ['join', join],
+    ['preview', preview],
+  ])('%s keeps the message of a refused address', async (_name, run) => {
+    vi.mocked(safeFetch.safeFetchGet).mockRejectedValue(
+      new safeFetch.SafeFetchError('Refusing to fetch a private address', 'private_address'),
+    )
+
+    await expect(run()).rejects.toMatchObject({
+      kind: 'federation',
+      message: 'Refusing to fetch a private address',
+    })
   })
 })
 

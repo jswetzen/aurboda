@@ -1,9 +1,10 @@
 import { defaultGoals, defaultStrengthHoldTimer, MUSCLE_GROUP_FILTER_NEEDS_GROUP } from '@aurboda/api-spec'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type { UserSettings } from '../db/index.ts'
 
 import * as db from '../db/index.ts'
+import { calendarRef } from '../integrations/ical/credentials.ts'
 import {
   buildTagMappingUpdates,
   calculateDefaultHrZones,
@@ -29,6 +30,8 @@ vi.mock('../db', () => ({
   getActivityTypeDefinitions: vi.fn().mockResolvedValue([]),
   getAllSyncStates: vi.fn().mockResolvedValue([]),
   getGoals: vi.fn().mockResolvedValue([]),
+  getNextcloudCalendars: vi.fn().mockResolvedValue([]),
+  getNextcloudConnection: vi.fn().mockResolvedValue(null),
   getOAuthToken: vi.fn(),
   getScreentimeCategories: vi.fn().mockResolvedValue([]),
   getUserSettings: vi.fn(),
@@ -144,7 +147,8 @@ describe('getSettingsResponse', () => {
     expect(result.garmin_hr_zones).toBeNull()
     expect(result.hr_zone_source).toBeNull()
     expect(result.oura_connected).toBe(false)
-    expect(result.rescue_time_key).toBeNull()
+    expect(result.rescue_time_key_set).toBe(false)
+    expect(result).not.toHaveProperty('rescue_time_key')
     expect(result.maf_hr).toBeNull()
     expect(result.sleep_need_minutes).toBe(480)
     expect(result.strength_rest_seconds).toBe(120)
@@ -280,7 +284,8 @@ describe('getSettingsResponse', () => {
     expect(result.hr_zone_start_source).toBe('custom')
     expect(result.hr_zone_start).toEqual(customZones)
     expect(result.oura_connected).toBe(true)
-    expect(result.rescue_time_key).toBe('test-key')
+    expect(result.rescue_time_key_set).toBe(true)
+    expect(JSON.stringify(result)).not.toContain('test-key')
   })
 })
 
@@ -361,6 +366,12 @@ describe('getSettingsResponse derived fields', () => {
       wahoo: { access_token: 'w', provider: 'wahoo' },
     }
     vi.mocked(db.getOAuthToken).mockImplementation(async (_user, provider) => tokens[provider] as never)
+    vi.mocked(db.getNextcloudConnection).mockResolvedValueOnce({
+      app_password: 'nc-app-password',
+      login_name: 'alice',
+      server_url: 'https://cloud.example.org',
+      user_id: 'alice',
+    })
 
     const result = await getSettingsResponse('testuser')
 
@@ -376,6 +387,7 @@ describe('getSettingsResponse derived fields', () => {
       hr_zone_start: calculateDefaultHrZones('1985-03-15'),
       hr_zone_start_source: 'age_based',
       lastfm_configured: true,
+      nextcloud_connected: true,
       oura_configured: false,
       oura_connected: true,
       strava_configured: true,
@@ -387,7 +399,7 @@ describe('getSettingsResponse derived fields', () => {
       wahoo_connected: true,
     })
     expect(JSON.stringify(result)).not.toMatch(
-      /d-key|d-secret|d-token|w-secret|wahoo-secret|wahoo-hook-token/,
+      /d-key|d-secret|d-token|w-secret|wahoo-secret|wahoo-hook-token|nc-app-password/,
     )
   })
 
@@ -717,8 +729,19 @@ describe('syncProvidersWithNewCredentials', () => {
       [work, home, { name: 'Gym', url: 'https://cal.example.org/gym.ics' }],
       ['calendar'],
     ],
+    ['a new user name', [{ ...work, username: 'alice' }, home], ['calendar']],
+    ['a new password', [{ ...work, password: 'pw', username: 'alice' }, home], ['calendar']],
   ])('calendars against the stored ones: %s', (_case, calendars, expected) => {
     expect(syncProvidersWithNewCredentials({ calendars }, { calendars: [work, home] })).toEqual(expected)
+  })
+
+  test('a changed password counts, moving the sign-in out of the URL does not', () => {
+    const before = { calendars: [{ name: 'Work', url: 'https://alice:pw@cal.example.org/work.ics' }] }
+    const signedIn = { ...work, password: 'pw', username: 'alice' }
+    expect(syncProvidersWithNewCredentials({ calendars: [signedIn] }, before)).toEqual([])
+    expect(
+      syncProvidersWithNewCredentials({ calendars: [{ ...signedIn, password: 'new' }] }, before),
+    ).toEqual(['calendar'])
   })
 
   test('clearing the calendars counts when some were stored', () => {
@@ -2016,6 +2039,168 @@ describe('computeHrZoneSecs', () => {
 
     expect(result[0]).toBe(2) // First sample below zone 1
     expect(result[1]).toBe(4) // Two samples in zone 1
+  })
+})
+
+describe('calendar sign-ins', () => {
+  const url = 'https://cloud.example.org/home.ics'
+  const home = { name: 'Home', password: 's3cret', url, username: 'alice' }
+  const legacy = { name: 'Old', url: 'https://bob:hunter2@cal.example.org/old.ics' }
+  const secret = { name: 'Secret', url: 'https://cal.example.org/private-abc/basic.ics?key=token-def' }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(db.getOAuthToken).mockResolvedValue(null)
+    vi.mocked(db.upsertUserSettings).mockResolvedValue({})
+    vi.mocked(db.getUserSettings).mockResolvedValue({ calendars: [home] })
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const storedCalendars = () => {
+    const update = vi.mocked(db.upsertUserSettings).mock.lastCall?.[1]
+    if (typeof update !== 'object') throw new Error('expected a plain update')
+    return update.calendars
+  }
+
+  test('the response never carries a password or an address, only whether a password is set and the host', async () => {
+    vi.mocked(db.getUserSettings).mockResolvedValue({ calendars: [home, legacy, secret] })
+    const result = await getSettingsResponse('testuser')
+    expect(JSON.stringify(result)).not.toMatch(/s3cret|hunter2|home\.ics|old\.ics|private-abc|token-def/)
+    expect(result.calendars).toEqual([
+      {
+        host: 'cloud.example.org',
+        name: 'Home',
+        password_set: true,
+        ref: calendarRef(url),
+        username: 'alice',
+      },
+      {
+        host: 'cal.example.org',
+        name: 'Old',
+        password_set: true,
+        ref: calendarRef('https://cal.example.org/old.ics'),
+        username: 'bob',
+      },
+      { host: 'cal.example.org', name: 'Secret', password_set: false, ref: calendarRef(secret.url) },
+    ])
+  })
+
+  test('either of two stored calendars sharing a name can be removed from the list as read', async () => {
+    const pair = [home, { ...secret, name: 'Home' }]
+    vi.mocked(db.getUserSettings).mockResolvedValue({ calendars: pair })
+    const { calendars } = await getSettingsResponse('testuser')
+    for (const index of [0, 1]) {
+      const result = await validateAndUpdateSettings('testuser', { calendars: [calendars[index]] })
+      expect(result.success).toBe(true)
+      expect(storedCalendars()).toEqual([pair[index]])
+    }
+  })
+
+  test('the list as the response shows it, sent back, keeps every URL and password and clears no refusal', async () => {
+    vi.mocked(db.getUserSettings).mockResolvedValue({ calendars: [home, legacy, secret] })
+    const { calendars } = await getSettingsResponse('testuser')
+    expect(calendars.some((calendar) => 'url' in calendar)).toBe(false)
+    await validateAndUpdateSettings('testuser', { calendars })
+    expect(storedCalendars()).toEqual([
+      home,
+      { name: 'Old', password: 'hunter2', url: 'https://cal.example.org/old.ics', username: 'bob' },
+      secret,
+    ])
+    expect(db.clearSyncAuthFailures).not.toHaveBeenCalled()
+  })
+
+  test('a calendar without a URL is refused when none of that name is stored', async () => {
+    const result = await validateAndUpdateSettings('testuser', {
+      calendars: [{ name: 'Home', username: 'alice' }, { name: 'Gym' }],
+      goals: [],
+    })
+    expect(result).toMatchObject({
+      error: 'The calendar Gym is not saved yet, so it needs its URL',
+      success: false,
+    })
+    expect(db.upsertUserSettings).not.toHaveBeenCalled()
+    expect(db.replaceGoals).not.toHaveBeenCalled()
+  })
+
+  test('null clears the calendars', async () => {
+    await validateAndUpdateSettings('testuser', { calendars: null })
+    expect(vi.mocked(db.upsertUserSettings).mock.lastCall?.[2]).toEqual(['calendars'])
+  })
+
+  test('changing the URL drops the password', async () => {
+    const moved = { name: 'Home', url: 'https://evil.example.com/home.ics', username: 'alice' }
+    await validateAndUpdateSettings('testuser', { calendars: [moved] })
+    expect(storedCalendars()).toEqual([moved])
+  })
+
+  test('a new password clears the refusal', async () => {
+    await validateAndUpdateSettings('testuser', { calendars: [{ ...home, password: 'newer' }] })
+    expect(storedCalendars()).toEqual([{ ...home, password: 'newer' }])
+    expect(db.clearSyncAuthFailures).toHaveBeenCalledExactlyOnceWith('testuser', ['calendar'])
+  })
+
+  test('a sign-in over http is refused, also a kept password or a user name alone, unless private addresses are allowed', async () => {
+    vi.stubEnv('CALENDAR_ALLOW_PRIVATE_ADDRESSES', '')
+    const lan = { ...home, url: 'http://nextcloud.lan/home.ics' }
+    const { password: _password, ...kept } = lan
+    vi.mocked(db.getUserSettings).mockResolvedValue({ calendars: [lan] })
+
+    const token = { name: lan.name, url: 'http://token@nextcloud.lan/home.ics' }
+    for (const calendar of [lan, kept, { ...lan, password: null }, token]) {
+      const result = await validateAndUpdateSettings('testuser', { calendars: [calendar], goals: [] })
+      expect(result).toMatchObject({
+        error: `The calendar ${lan.name} has a sign-in, so its URL must use https`,
+        success: false,
+      })
+    }
+    expect(db.upsertUserSettings).not.toHaveBeenCalled()
+    expect(db.replaceGoals).not.toHaveBeenCalled()
+
+    const without = await validateAndUpdateSettings('testuser', {
+      calendars: [{ ...lan, password: null, username: null }],
+    })
+    expect(without.success).toBe(true)
+    const webcal = { ...home, url: 'webcal://cloud.example.org/home.ics' }
+    expect((await validateAndUpdateSettings('testuser', { calendars: [webcal] })).success).toBe(true)
+
+    vi.stubEnv('CALENDAR_ALLOW_PRIVATE_ADDRESSES', 'true')
+    expect((await validateAndUpdateSettings('testuser', { calendars: [lan] })).success).toBe(true)
+  })
+
+  test('a repeated name is refused', async () => {
+    const result = await validateAndUpdateSettings('testuser', { calendars: [home, { name: 'Home ', url }] })
+    expect(result).toMatchObject({ error: 'Calendar names must be unique: Home', success: false })
+    expect(db.upsertUserSettings).not.toHaveBeenCalled()
+  })
+
+  test('the name of a chosen Nextcloud calendar is refused', async () => {
+    const chosen = {
+      color: null,
+      ctag: null,
+      display_name: 'Home',
+      error: null,
+      href: '/remote.php/dav/calendars/alice/home/',
+      last_synced_at: null,
+      name: 'Home',
+    }
+    vi.mocked(db.getNextcloudCalendars).mockResolvedValueOnce([chosen])
+    const result = await validateAndUpdateSettings('testuser', { calendars: [home] })
+    expect(result).toMatchObject({
+      error: 'Calendar names must be unique: Home is a Nextcloud calendar',
+      success: false,
+    })
+    expect(db.upsertUserSettings).not.toHaveBeenCalled()
+
+    vi.mocked(db.getNextcloudCalendars).mockResolvedValueOnce([{ ...chosen, name: 'Home (Nextcloud)' }])
+    expect((await validateAndUpdateSettings('testuser', { calendars: [home] })).success).toBe(true)
+  })
+
+  test('the Nextcloud calendars are only read when the calendars change', async () => {
+    await validateAndUpdateSettings('testuser', { lastfm_username: 'me' })
+    expect(db.getNextcloudCalendars).not.toHaveBeenCalled()
   })
 })
 

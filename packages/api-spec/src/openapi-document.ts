@@ -7,6 +7,7 @@ import { applyMcpTwins } from './openapi-paths/mcp-twins-apply.ts'
 import { mergePaths } from './openapi-paths/merge.ts'
 import {
   deleteResponseSchema,
+  errorResponse,
   errorResponseSchema,
   unknownPeopleErrorResponse,
 } from './openapi-paths/responses.ts'
@@ -142,6 +143,7 @@ import {
   articleExportResponseSchema,
   articlePreviewResponseSchema,
   createArticleBodySchema,
+  createTextPostBodySchema,
   createArticleDraftBodySchema,
   dashboardSharePreviewResponseSchema,
   exerciseSharePreviewResponseSchema,
@@ -1518,6 +1520,23 @@ export const openApiDocument = createDocument({
           tags: ['Feed'],
         },
       },
+      '/feed/texts': {
+        post: {
+          description:
+            'Publish a short plain text post, federated to followers and to the accounts it mentions. Edit it with `PATCH /feed/{postId}` and delete it with `DELETE /feed/{postId}`.',
+          requestBody: { content: { 'application/json': { schema: createTextPostBodySchema } } },
+          responses: {
+            200: {
+              content: { 'application/json': { schema: feedPostResponseSchema } },
+              description: 'The new post',
+            },
+            400: errorResponse('Invalid body, or blank text'),
+          },
+          security: [{ bearerAuth: [] }],
+          summary: 'Publish a text post',
+          tags: ['Feed'],
+        },
+      },
       '/feed/articles': {
         post: {
           description:
@@ -1652,7 +1671,7 @@ export const openApiDocument = createDocument({
         },
         patch: {
           description:
-            'Change a post: its metric selection, attachments, visibility, message, hashtags or mentioned people. Fields left out keep their value. The edit is federated as an update.',
+            'Change a post: its metric selection, attachments, visibility, message, hashtags or mentioned people. Fields left out keep their value. A text post takes only `message` and `visibility`: any other field is ignored. The edit is federated as an update.',
           requestBody: { content: { 'application/json': { schema: updateFeedPostBodySchema } } },
           requestParams: { path: feedPostIdPathSchema },
           responses: {
@@ -3783,7 +3802,7 @@ export const openApiDocument = createDocument({
       '/goals/progress': {
         get: {
           description:
-            'Get progress toward all user goals. Returns current value, min/max targets, and how much will be lost when the oldest day exits the rolling window.',
+            'Get progress toward all user goals. Returns current value, min/max targets, and how much will be lost when the oldest day exits the rolling window. For a trend goal with a target it returns, instead of min/max, `target`: the share of the way done, what remains, the status, the pace per week, the projected arrival days (earliest, expected, latest) and the plan when a date or weekly rate is set.',
           responses: {
             200: {
               content: {
@@ -3801,7 +3820,7 @@ export const openApiDocument = createDocument({
       '/goals/{id}/history': {
         get: {
           description:
-            "Get a goal's value and on-target status per past day in the user's device timezone (UTC when unset), or per month as counts of on-target days. Every day is judged against the goal's current min/max; today is partial and not counted. summary.longest_streak is the longest run of completed on-target days in the range (the most recent when tied); days before the goal's first data do not count.",
+            "Get a goal's value and on-target status per past day in the user's device timezone (UTC when unset), or per month as counts of on-target days. Every day is judged against the goal's current min/max; today is partial and not counted. summary.longest_streak is the longest run of completed on-target days in the range (the most recent when tied); days before the goal's first data do not count. A trend goal with a target is judged against the target value, as a maximum on the way down and a minimum on the way up, and has `plan` when a date or weekly rate is set.",
           requestParams: {
             path: z.object({ id: z.string().meta({ description: 'Goal ID' }) }),
             query: goalHistoryQuerySchema,
@@ -6201,7 +6220,7 @@ export const openApiDocument = createDocument({
       '/sync/status': {
         get: {
           description:
-            "The current sync state of the Oura, Garmin, Strava, RescueTime, calendar, Last.fm, ActivityWatch, Gravl, Home Assistant, weather, Dropbox, Withings and Wahoo data sources, per data type: last sync time, status, error and rate-limit hold, keyed by provider. A provider the user is not connected to (Garmin, Oura) has no states. For all or strava, `strava_queue` has the Strava job queue's counts when the queue runs on this server. The same as the get_sync_status MCP tool.",
+            "The current sync state of the Oura, Garmin, Strava, RescueTime, calendar, Last.fm, ActivityWatch, Gravl, Home Assistant, weather, Dropbox, Withings, Wahoo and Nextcloud data sources, per data type: last sync time, status, error and rate-limit hold, keyed by provider. A provider the user is not connected to (Garmin, Oura) has no states. For all or strava, `strava_queue` has the Strava job queue's counts when the queue runs on this server. For wahoo, and for all when Wahoo has sync states, `wahoo_history` tells how far the Wahoo workout history has been listed. The same as the get_sync_status MCP tool.",
           requestParams: { query: syncStatusQuerySchema },
           responses: {
             200: {
@@ -6792,7 +6811,7 @@ export const openApiDocument = createDocument({
         },
         put: {
           description:
-            "Set or clear the authenticated user's email address (null or an empty string clears it). Private: only the user and the server's admins see it. A changed address is unverified; when the server sends email, a verification link goes to it (at most 3 a hour). Allowed for a read-only account.",
+            "Set or clear the authenticated user's email address (null or an empty string clears it). Private: only the user and the server's admins see it. A changed address is unverified; when the server sends email, a verification link goes to it (at most 3 a hour). Replacing or clearing a verified address mails a notice to that address and holds account recovery by email for three days (`recovery_available_at`). Allowed for a read-only account.",
           requestBody: { content: { 'application/json': { schema: updateAccountEmailBodySchema } } },
           responses: {
             200: {
@@ -7305,7 +7324,7 @@ export const openApiDocument = createDocument({
         },
         patch: {
           description:
-            'Update user settings. Can set birth date (for age-based HR zones) and/or custom HR zone thresholds.',
+            'Update user settings. Can set birth date (for age-based HR zones) and/or custom HR zone thresholds. In `goals`, a trend goal takes min/max, or for a metric a `target`: a value to reach (e.g. body weight), optionally by a date or at a weekly rate in percent of the start value. Its start_date and start_value are filled in from today and the trend when left out.',
           requestBody: {
             content: {
               'application/json': { schema: updateSettingsInputSchema },
@@ -7499,6 +7518,10 @@ export const openApiDocument = createDocument({
     { description: 'Media plays (videos, music, podcasts)', name: 'Media' },
     { description: 'Federated challenges: hosted, joined, and public standings', name: 'Challenges' },
     { description: 'Social feed: posts, timeline and public tag pages', name: 'Feed' },
+    {
+      description: "What connected apps publish and read posts with, in the shapes of Mastodon's client API",
+      name: 'Mastodon API',
+    },
     { description: 'Named and detected locations', name: 'Locations' },
     { description: 'Comments on anything, and journal entries', name: 'Notes' },
     { description: 'Notifications: the bell, read state and per-type switches', name: 'Notifications' },
@@ -7566,7 +7589,7 @@ openApiDocument.components = {
     },
     SessionOnly: {
       content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
-      description: 'The request came with an API token, which cannot change how the account is signed in to',
+      description: 'The request came with an API token; this operation needs a signed-in session',
     },
   },
 }

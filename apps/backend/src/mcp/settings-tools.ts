@@ -33,7 +33,7 @@ export const registerSettingsTools = (
 
   server.tool(
     'update_user_settings',
-    "Update user settings. Can set birth date (for age-based HR zones) and/or custom HR zone thresholds. Setting tz alone is a choice by hand: it turns tz_follows_device off, so the Android app's sync stops replacing it with the phone's zone; set tz_follows_device true to follow the phone again.",
+    "Update user settings. Can set birth date (for age-based HR zones) and/or custom HR zone thresholds. Setting tz alone is a choice by hand: it turns tz_follows_device off, so the Android app's sync stops replacing it with the phone's zone; set tz_follows_device true to follow the phone again. In `goals`, a trend goal takes min/max, or for a metric a `target`: a value to reach (e.g. body weight), optionally by a date or at a weekly rate in percent of the start value. Its start_date and start_value are filled in from today and the trend when left out.",
     { ...updateSettingsInputSchema.shape },
     async (params) => {
       const result = await validateAndUpdateSettings(user, params, onHrSettingsChanged, onProfileChanged)
@@ -73,7 +73,7 @@ export const registerSettingsTools = (
 
   server.tool(
     'get_goal_progress',
-    'Get progress toward all user goals. Returns current value, min/max targets, and how much will be lost when the oldest day exits the rolling window.',
+    'Get progress toward all user goals. Returns current value, min/max targets, and how much will be lost when the oldest day exits the rolling window. For a trend goal with a target it returns, instead of min/max, `target`: the share of the way done, what remains, the status, the pace per week, the projected arrival days (earliest, expected, latest) and the plan when a date or weekly rate is set.',
     {},
     async () => {
       const goals = await getGoalsProgress(user)
@@ -93,7 +93,7 @@ export const registerSettingsTools = (
 
   server.tool(
     'get_goal_history',
-    "Get a goal's value and on-target status (below/met/over) per past day in the user's device timezone (UTC when unset), or with bucket=month the count of on-target days per month. A day's value is the goal's rolling window sum (metric goals), rolling window sum or max (measure goals) or EMA (trend goals) at the end of that day, judged against the goal's current min/max. Today is partial and not counted in the summary or months. summary.longest_streak is the longest run of completed on-target days in the range (the most recent when tied; days before the goal's first data do not count), absent when none was on target.",
+    "Get a goal's value and on-target status (below/met/over) per past day in the user's device timezone (UTC when unset), or with bucket=month the count of on-target days per month. A day's value is the goal's rolling window sum (metric goals), rolling window sum or max (measure goals) or EMA (trend goals) at the end of that day, judged against the goal's current min/max. Today is partial and not counted in the summary or months. summary.longest_streak is the longest run of completed on-target days in the range (the most recent when tied; days before the goal's first data do not count), absent when none was on target. A trend goal with a target is judged against the target value, as a maximum on the way down and a minimum on the way up, and has `plan` when a date or weekly rate is set.",
     { id: z.string().uuid(), ...goalHistoryQuerySchema.shape },
     async ({ id, ...query }) => {
       const result = await getGoalHistory(user, id, query)

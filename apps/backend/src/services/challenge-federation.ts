@@ -44,6 +44,7 @@ import {
   updateParticipationThreadState,
   upsertChallengeMember,
 } from '../db/index.ts'
+import { logHiddenError, routeErrorMessage } from '../http-error.ts'
 import { normalizeWellKnownQuantpub, wireMetricToMetricType } from './activitypub/quant-wire.ts'
 import { notifyChallengeJoined } from './challenge-notifications.ts'
 import { entryToMemberData, quantMetricForSpec } from './challenge-quantpub.ts'
@@ -65,6 +66,11 @@ export class JoinChallengeError extends Error {
     this.name = 'JoinChallengeError'
     this.kind = kind
   }
+}
+
+const federationError = (label: string, error: unknown, fallback: string): JoinChallengeError => {
+  logHiddenError(label, error)
+  return new JoinChallengeError(routeErrorMessage(error, fallback), 'federation')
 }
 
 const trimSlashes = (s: string): string => s.replace(/\/+$/, '')
@@ -260,6 +266,29 @@ const originOf = (url: string): string | null => {
   } catch {
     return null
   }
+}
+
+/** Origin, query and the path up to its last segment; null when the last segment could name another path. */
+const endpointOwner = (url: string): string | null => {
+  try {
+    const { origin, pathname, search } = new URL(url)
+    const path = trimSlashes(pathname)
+    const cut = path.lastIndexOf('/')
+    // A proxy may decode %2F and resolve `..%2Fother%2Ftoken` into another user's endpoint.
+    if (cut < 0 || /%2f|%5c/i.test(path.slice(cut))) return null
+    return `${origin}${path.slice(0, cut)}${search}`
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether a legacy register-back names the same owner's data endpoint as the registered one:
+ * `…/challenge-data/<user>/<token>` with another token, which a rejoin after leaving mints.
+ */
+export const sameEndpointOwner = (registered: string | null, posted: string): boolean => {
+  const owner = registered === null ? null : endpointOwner(registered)
+  return owner !== null && owner === endpointOwner(posted)
 }
 
 /**
@@ -543,10 +572,7 @@ export const joinChallenge = async ({
       user,
     })
   } catch (error) {
-    throw new JoinChallengeError(
-      error instanceof Error ? error.message : 'Failed to join challenge',
-      'federation',
-    )
+    throw federationError(`Joining the challenge at ${parsed.base}`, error, 'Failed to join challenge')
   }
 }
 
@@ -633,9 +659,6 @@ export const previewChallenge = async ({
   try {
     return { ...identity, ...(await previewRemote(parsed)) }
   } catch (error) {
-    throw new JoinChallengeError(
-      error instanceof Error ? error.message : 'Failed to read the challenge',
-      'federation',
-    )
+    throw federationError(`Reading the challenge at ${parsed.base}`, error, 'Failed to read the challenge')
   }
 }

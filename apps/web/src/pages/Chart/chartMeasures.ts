@@ -10,7 +10,7 @@ import {
 } from '@aurboda/api-spec'
 
 import { categoricalItemFields, fieldLabel, itemPath } from '../../components/sessions/sessionView'
-import { EMA_HALF_LIFE_DEFAULT, MEASURE_HALF_LIFE_DEFAULT } from '../../utils/half-life'
+import { halfLifeDefault, MEASURE_HALF_LIFE_DEFAULT } from '../../utils/half-life'
 
 export { MEASURE_HALF_LIFE_DEFAULT }
 import { defaultAggregation } from '../../utils/measures'
@@ -236,7 +236,7 @@ export const halfLifeOptions = (measure: MeasureChoice): { label: string; value:
 
 /** A measure charts as bars unless the URL asks for its trend, whose half-life defaults longer than an EMA's. */
 export const parseChartMode = (
-  query: Partial<Record<'chart_type' | 'half_life_days', string>>,
+  query: Partial<Record<'chart_type' | 'half_life_days' | 'pattern' | 'source_type', string>>,
   measure: MeasureChoice,
 ): { chart_type: 'bar' | 'trend'; half_life_days: number } => {
   const chart_type = measure
@@ -246,6 +246,33 @@ export const parseChartMode = (
     : query.chart_type === 'bar'
       ? 'bar'
       : 'trend'
-  const fallback = chart_type === 'trend' && measure ? MEASURE_HALF_LIFE_DEFAULT : EMA_HALF_LIFE_DEFAULT
+  const fallback = halfLifeDefault({ ...query, measure: chart_type === 'trend' ? measure : '' })
   return { chart_type, half_life_days: Number(query.half_life_days) || fallback }
+}
+
+type HalfLifeSource = {
+  half_life_days: number
+  measure: MeasureChoice
+  pattern: string
+  source_type: SourceType
+}
+
+/** The half-life after a change of source: the new source's default, unless another one was picked for the old source. */
+export const halfLifeOnChange = (prev: HalfLifeSource, next: HalfLifeSource): number =>
+  !next.measure &&
+  next.half_life_days === prev.half_life_days &&
+  prev.half_life_days === halfLifeDefault(prev)
+    ? halfLifeDefault(next)
+    : next.half_life_days
+
+/** Only a metric's average has measured days to draw behind its trend and outliers to leave out of it. */
+export const isMetricMeanTrend = (state: {
+  aggregation: string
+  chart_type: string
+  source_type: SourceType
+}): boolean => state.chart_type === 'trend' && state.source_type === 'metric' && state.aggregation === 'mean'
+
+export const parseOutlierThreshold = (raw: string | undefined): number | undefined => {
+  const value = Number(raw)
+  return Number.isFinite(value) && value > 0 ? value : undefined
 }

@@ -12,6 +12,7 @@ import { unhandledErrorAudit } from './api/audit-body.ts'
 import { accountSignupDeps, isValidUsername, registerAuthRoutes } from './api/auth-routes.ts'
 import { gateFederation } from './api/federation-gate.ts'
 import { createAdminMiddleware, createAuditLogMiddleware, createAuthMiddleware } from './api/middleware.ts'
+import { noSniff } from './api/nosniff-header.ts'
 import { registerOAuthRoutes } from './api/oauth-routes.ts'
 import {
   bearerAccount,
@@ -22,6 +23,7 @@ import {
 } from './api/rate-limit-middleware.ts'
 import { mountRestRouters, postChartDeps } from './api/rest-routes.ts'
 import { robotsNoindex } from './api/robots-header.ts'
+import { createScopedAuth } from './api/scoped-auth.ts'
 import { mountSyncRouter } from './api/sync-setup.ts'
 import { createUsageMiddleware } from './api/usage-middleware.ts'
 import {
@@ -102,7 +104,32 @@ import {
   updateDetectedLocation,
   upsertActivityTrack,
   upsertSyncState,
+  clearSyncAuthFailures,
+  deleteContactAddressbooks,
+  deleteContactLink,
+  deleteNextcloudConnection,
+  deleteNextcloudFilesSeen,
+  deleteNextcloudFilesSeenBelow,
+  deleteNextcloudLogin,
   getDropboxFolder,
+  getNextcloudCalendars,
+  getNextcloudConnection,
+  getNextcloudFilesFolder,
+  getNextcloudLogin,
+  listContactAddressbooks,
+  listContactLinks,
+  listNextcloudFilesSeen,
+  listPeople,
+  markNextcloudFileSeen,
+  setContactAddressbookError,
+  setContactAddressbookSynced,
+  setContactLinkMissing,
+  setNextcloudCalendarError,
+  setNextcloudCalendars,
+  setNextcloudCalendarSynced,
+  setNextcloudConnection,
+  setNextcloudFilesFolder,
+  setNextcloudLogin,
   setDropboxAccountEmail,
   setDropboxCursor,
   setDropboxFolderPath,
@@ -145,6 +172,10 @@ import {
   defaultHomeAssistantSyncDeps,
   syncHomeAssistantLocations,
 } from './integrations/home-assistant/sync.ts'
+import { calendarAllowsPrivateAddresses, createFetchIcs } from './integrations/ical/fetch.ts'
+import { storeCalendarFeed } from './integrations/ical/sync.ts'
+import { createNextcloudClient } from './integrations/nextcloud/client.ts'
+import { NEXTCLOUD_PROVIDER, syncNextcloudCalendars } from './integrations/nextcloud/sync.ts'
 import { defaultWeatherSyncDeps, syncWeather } from './integrations/open-meteo/sync.ts'
 import { ouraClient } from './integrations/oura/client.ts'
 import { ouraWebhookBodyParser } from './integrations/oura/webhook-signature.ts'
@@ -153,6 +184,7 @@ import { createAudioscrobblerRouter } from './integrations/scrobble-receiver/aud
 import { createListenBrainzRouter } from './integrations/scrobble-receiver/listenbrainz-router.ts'
 import { stravaClient } from './integrations/strava/client.ts'
 import { stravaWebhookBodyParser } from './integrations/strava/webhook-router.ts'
+import { stravaWebhookPathToken } from './integrations/strava/webhook-secrets.ts'
 import { WAHOO_PROVIDER, wahooClient } from './integrations/wahoo/client.ts'
 import { createWahooAppHold, syncWahooWorkouts, WAHOO_DATA_TYPE } from './integrations/wahoo/sync.ts'
 import { withingsClient } from './integrations/withings/client.ts'
@@ -163,6 +195,8 @@ import {
   createSignedActorOf,
 } from './routes/challenge-thread-federation-router.ts'
 import { createFeedTombstoneRouter } from './routes/feed-tombstone-router.ts'
+import { createMastodonApiRouter } from './routes/mastodon-api-router.ts'
+import { createOAuthAppsRouter } from './routes/oauth-apps-router.ts'
 import { createOAuthRouter } from './routes/oauth-router.ts'
 import { createUploadRouter } from './routes/uploads-router.ts'
 import {
@@ -171,7 +205,7 @@ import {
   resolveAndroidFingerprints,
 } from './routes/well-known-router.ts'
 import { createAccountDeleter } from './services/account-deletion.ts'
-import { startVerification } from './services/account-email.ts'
+import { type AccountEmailDeps, startVerification } from './services/account-email.ts'
 import { createAccountGate, gateSyncProvider, safeIsReadOnly, safeRefusal } from './services/account-gate.ts'
 import { backfillAccounts, createAccountPlans, readBillingSettings } from './services/account-plan.ts'
 import { createAccountRecovery } from './services/account-recovery.ts'
@@ -190,6 +224,8 @@ import {
   deliverFeedPost,
   deliverFeedReplyPost,
   deliverFeedReplyUpdate,
+  deliverFeedTextPost,
+  deliverFeedTextUpdate,
   deliverFeedUpdate,
   createThreadPush,
   createThreadSignal,
@@ -200,6 +236,7 @@ import {
   toDeliverableDashboard,
   toDeliverableExercise,
   toDeliverableReply,
+  toDeliverableText,
 } from './services/activitypub/deliver.ts'
 import { federationDelivery } from './services/activitypub/delivery-queue.ts'
 import {
@@ -211,6 +248,10 @@ import {
 import { createLocalBoostCardHolders } from './services/activitypub/local-card-holders.ts'
 import { configureFederationLogging } from './services/activitypub/logging.ts'
 import { createPostUpdateResender, deliverPostUpdate } from './services/activitypub/post-update-resend.ts'
+import {
+  federationAllowsPrivateAddresses,
+  warnOfRefusedOwnOrigin,
+} from './services/activitypub/private-addresses.ts'
 import { createTimelineBackfiller } from './services/activitypub/timeline-backfill.ts'
 import { createAurbodaEnrichAttempt } from './services/activitypub/timeline-enrich.ts'
 import { createAdminAudit } from './services/admin-audit.ts'
@@ -249,6 +290,7 @@ import { announceChangelog, readChangelogFile } from './services/changelog.ts'
 import { checkInDueActionHandlers } from './services/check-in-actions.ts'
 import { type CheckInDeps, checkInDeps, raiseDueCheckIns } from './services/check-ins.ts'
 import { refreshComputedMetrics } from './services/computed-metrics-refresh.ts'
+import { linkContact, syncLinkedPerson } from './services/contact-sync.ts'
 import { createDeadServerSweepQueue } from './services/dead-server-sweep.ts'
 import { createDefaultEngineDeps } from './services/deduction-deps.ts'
 import { buildFullWindow, evaluateAllRules } from './services/deduction-engine.ts'
@@ -262,18 +304,20 @@ import { createDeletedUsers } from './services/deleted-users.ts'
 import { createDetectionTrigger, type DetectionTrigger } from './services/detection-trigger.ts'
 import { runDetectionForUser } from './services/detection-worker.ts'
 import { createDropboxService } from './services/dropbox.ts'
+import { emailChangedNoticeEmail } from './services/email-templates.ts'
 import { createMailer } from './services/email.ts'
 import { createDumpExporter, createDumpLinkIssuer } from './services/export-dump.ts'
 import { createExportTokens } from './services/export-token.ts'
 import { reconcileExportedSharedFoodItems } from './services/exported-shared-food.ts'
 import { withoutParticipantsDelivery } from './services/feed-deliver-guard.ts'
-import { createReactionActions } from './services/feed-reactions.ts'
+import { createReactionActions, createReplyPublisher } from './services/feed-reactions.ts'
 import {
   createFeedRefreshDeps,
   createFeedRefreshWindowDeps,
   refreshChangedSharesInWindow,
   refreshFeedPostsForActivity,
 } from './services/feed-refresh.ts'
+import { createFediverseResolver } from './services/feed-resolve.ts'
 import { configureStructuredChallenge } from './services/feed-structured-challenge.ts'
 import { expandFeedActivityWindow, resolveFeedActivity } from './services/feed.ts'
 import { defaultFfmiMetricsDeps } from './services/ffmi-metrics/deps.ts'
@@ -307,12 +351,20 @@ import {
   raiseGoalStreakNotifications,
 } from './services/goal-streak-notifications.ts'
 import { createGuardedFetch } from './services/guarded-fetch.ts'
-import { createInvitationAuth } from './services/invitation.ts'
+import { defaultImpliedIntakeMetricsDeps } from './services/implied-intake/deps.ts'
+import { refreshImpliedIntakeMetric } from './services/implied-intake/refresh.ts'
+import { createInvitationAuth, readInvitationsCancelledAt } from './services/invitation.ts'
 import { createJoinedChallengeDeps, readRemoteHost } from './services/joined-challenge.ts'
+import { fetchLinkCard } from './services/link-cards/fetch-card.ts'
+import { configureLinkCards, createLinkCards, LINK_CARD_RETENTION_MS } from './services/link-cards/index.ts'
 import { createLiveHub } from './services/live-hub.ts'
 import { getLastFixBefore, getPlaceVisits, type NamedLocationsChanged } from './services/locations.ts'
 import { createLoginMethodCounter } from './services/login-methods.ts'
 import { createLoginNext } from './services/login-next.ts'
+import { createStatusDeps } from './services/mastodon/statuses.ts'
+import { createNextcloudContactsService } from './services/nextcloud-contacts.ts'
+import { createNextcloudFilesService } from './services/nextcloud-files.ts'
+import { createNextcloudService, runParts } from './services/nextcloud.ts'
 import { runNotificationAction } from './services/notification-actions.ts'
 import {
   notificationStore,
@@ -365,7 +417,9 @@ import { safeFetchGet } from './services/safe-fetch.ts'
 import { defaultScorecardReminderDeps, raiseScorecardRetests } from './services/scorecard/reminders.ts'
 import { defaultScrobbleStoreDeps, type Scrobble, storeScrobbles } from './services/scrobbles.ts'
 import { initSentry, Sentry } from './services/sentry.ts'
+import { createSessionRevocation } from './services/session-revocation.ts'
 import { createSessionsValidFrom } from './services/sessions-valid-from.ts'
+import { getSettings } from './services/settings.ts'
 import {
   closeHttpServer,
   createShutdownHandler,
@@ -429,6 +483,8 @@ declare global {
   namespace Express {
     interface Request {
       user?: string
+      /** The connected app whose scoped token the request carries. */
+      app_client_id?: string
     }
   }
 }
@@ -452,7 +508,9 @@ const main = async () => {
   const forbidden = httpError(403, 'Forbidden')
 
   const sessionSecret = process.env.SESSION_SECRET ?? ''
-  const invitationAuth = createInvitationAuth(sessionSecret)
+  const invitationAuth = createInvitationAuth(sessionSecret, {
+    cancelledAt: () => readInvitationsCancelledAt(getCentralDb()),
+  })
   const exportTokens = createExportTokens(sessionSecret)
 
   const postListenCallbacks: Array<() => Promise<void>> = []
@@ -719,6 +777,77 @@ const main = async () => {
     setFolderPath: (user, folderPath) => setDropboxFolderPath(user, folderPath),
   })
 
+  const nextcloudClient = createNextcloudClient({ allowPrivate: () => calendarAllowsPrivateAddresses() })
+  const nextcloudContacts = createNextcloudContactsService({
+    auditWarn,
+    clear: (user) => deleteContactAddressbooks(user, NEXTCLOUD_PROVIDER),
+    client: nextcloudClient,
+    getConnection: (user) => getNextcloudConnection(user),
+    link: (user, input) => linkContact(user, input),
+    listAddressbooks: (user) => listContactAddressbooks(user, NEXTCLOUD_PROVIDER),
+    listLinks: (user) => listContactLinks(user, NEXTCLOUD_PROVIDER),
+    listPeople: (user) => listPeople(user),
+    now: () => new Date(),
+    setAddressbookError: (user, id, error) => setContactAddressbookError(user, id, error),
+    setAddressbookSynced: (user, id, read) => setContactAddressbookSynced(user, id, read),
+    setLinkMissing: (user, personId) => setContactLinkMissing(user, personId),
+    syncPerson: (user, personId, contact, now) => syncLinkedPerson(user, personId, contact, now),
+    unlink: (user, personId) => deleteContactLink(user, personId),
+    upsertSyncState: (user, state) => upsertSyncState(user, state),
+  })
+  const nextcloudFiles = createNextcloudFilesService({
+    auditInfo,
+    auditWarn,
+    client: nextcloudClient,
+    deleteSeen: (user, paths) => deleteNextcloudFilesSeen(user, paths),
+    deleteSeenBelow: (user, folderPath) => deleteNextcloudFilesSeenBelow(user, folderPath),
+    getConnection: (user) => getNextcloudConnection(user),
+    getFolder: (user) => getNextcloudFilesFolder(user),
+    imports: serverSideImports,
+    listSeen: (user) => listNextcloudFilesSeen(user),
+    markSeen: (user, seen) => markNextcloudFileSeen(user, seen),
+    now: () => new Date(),
+    setFolder: (user, path) => setNextcloudFilesFolder(user, path),
+    upsertSyncState: (user, state) => upsertSyncState(user, state),
+  })
+  const nextcloudService = createNextcloudService({
+    clearAuthFailures: (user) => clearSyncAuthFailures(user, [NEXTCLOUD_PROVIDER]),
+    client: nextcloudClient,
+    contacts: nextcloudContacts,
+    deleteConnection: (user) => deleteNextcloudConnection(user),
+    deleteLogin: (user) => deleteNextcloudLogin(user),
+    files: nextcloudFiles,
+    getCalendars: (user) => getNextcloudCalendars(user),
+    getConnection: (user) => getNextcloudConnection(user),
+    getIcsCalendarNames: async (user) => ((await getSettings(user)).calendars ?? []).map(({ name }) => name),
+    getLogin: (user) => getNextcloudLogin(user),
+    getVisibleSyncStates: (user, provider) => getVisibleSyncStates(user, provider),
+    now: () => new Date(),
+    resetSyncState: (user) => resetProviderSyncState(user, NEXTCLOUD_PROVIDER),
+    runPass: (user) =>
+      runParts([
+        () =>
+          syncNextcloudCalendars(user, {
+            auditWarn,
+            fetchIcs: (url, credentials) =>
+              createFetchIcs({ allowPrivate: calendarAllowsPrivateAddresses() })(url, credentials),
+            getCalendars: (u) => getNextcloudCalendars(u),
+            getConnection: (u) => getNextcloudConnection(u),
+            listCalendars: (connection) => nextcloudClient.listCalendars(connection),
+            now: () => new Date(),
+            setCalendarError: (u, href, error) => setNextcloudCalendarError(u, href, error),
+            setCalendarSynced: (u, href, read) => setNextcloudCalendarSynced(u, href, read),
+            storeFeed: (u, name, ics, options) => storeCalendarFeed(u, name, ics, options),
+            upsertSyncState: (u, state) => upsertSyncState(u, state),
+          }),
+        () => nextcloudContacts.syncContacts(user),
+        () => nextcloudFiles.syncFiles(user),
+      ]),
+    setCalendars: (user, calendars) => setNextcloudCalendars(user, calendars),
+    setConnection: (user, connection) => setNextcloudConnection(user, connection),
+    setLogin: (user, login) => setNextcloudLogin(user, login),
+  })
+
   const wahooAppHold = createWahooAppHold()
   const wahooImportDeps = {
     auditWarn,
@@ -760,6 +889,7 @@ const main = async () => {
   const ungatedSyncProvider = createSyncProvider({
     dropbox: dropboxService,
     wahoo: wahooService,
+    nextcloud: nextcloudService,
     garmin,
     getLastFmApiKey: () => centralDb.getLastFmApiKey(),
     gravl,
@@ -934,7 +1064,8 @@ const main = async () => {
     if (outcome === 'announced') console.info(`📣 Announced release ${changelog[0]?.id} to every user`)
   })
 
-  // CORS must come first for preflight requests
+  httpd.use(noSniff)
+  // CORS must come before the routers for preflight requests
   httpd.use(cors({ exposedHeaders: ['Retry-After'], origin: true }))
   httpd.use(robotsNoindex)
 
@@ -965,7 +1096,7 @@ const main = async () => {
     audit: (user, message) => auditInfo(user, 'auth', message),
     centralDb,
     clearFailedLogins: rateLimits.failedLogins.clear,
-    createSessionToken: (user, issuedAt) => auth.createToken(user, issuedAt),
+    createSessionToken: (user, issuedAt) => auth.createToken(user, { issuedAt }),
     isValidUsername,
     mailer,
     pruneAuditLog: async (user) => pruneAuditLog(user, await centralDb.getAuditLogRetentionDays()),
@@ -979,9 +1110,12 @@ const main = async () => {
     verificationLimiter: createTokenBucketLimiter(RATE_LIMITS.verification_mails, Date.now),
     webHost,
   })
-  const accountEmail = {
+  const accountEmail: AccountEmailDeps = {
+    audit: (user, message) => auditInfo(user, 'auth', message),
     centralDb,
     emailEnabled: mailer.isConfigured,
+    sendChangeNotice: (previousEmail, username, notice) =>
+      mailer.send(previousEmail, emailChangedNoticeEmail({ ...notice, username }), 'recovery_notice'),
     sendVerification: accountRecovery.sendVerification,
   }
   const startEmailVerification = (user: string) => startVerification(accountEmail, user)
@@ -996,7 +1130,7 @@ const main = async () => {
         throw error
       }
     },
-    createSessionToken: (user: string, issuedAt: Date) => auth.createToken(user, issuedAt),
+    createSessionToken: (user: string, issuedAt: Date) => auth.createToken(user, { issuedAt }),
     getPasswordLogin: centralDb.getPasswordLogin,
     hasAccountRow: async (user: string) => (await centralDb.getUserAccount(user)) !== null,
     mailer,
@@ -1013,6 +1147,14 @@ const main = async () => {
       setPasswordLogin: centralDb.setPasswordLogin,
     }),
   }
+  const sessionRevocation = createSessionRevocation({
+    audit: (user, message, details) => auditInfo(user, 'auth', message, details),
+    createToken: auth.createToken,
+    hasAccountRow: passwordDeps.hasAccountRow,
+    sessionsEnded: passwordDeps.sessionsEnded,
+    setSessionsValidFrom: passwordDeps.setSessionsValidFrom,
+    userExists: (user) => userExists(userDb, user),
+  })
   const adminAudit = createAdminAudit({ getAdmins: () => centralDb.getAdmins(), write: auditLog })
 
   const loginMethods = createLoginMethodCounter({
@@ -1039,7 +1181,15 @@ const main = async () => {
     register: oidcClient.register,
     store: centralDb,
   })
-  const signupDeps = accountSignupDeps({ auth, centralDb, invitationAuth, startEmailVerification, userDb })
+  const { signupBudget } = rateLimits
+  const signupDeps = accountSignupDeps({
+    auth,
+    centralDb,
+    invitationAuth,
+    signupBudget,
+    startEmailVerification,
+    userDb,
+  })
   const oidc = {
     clientIp,
     discovery: oidcDiscovery,
@@ -1066,6 +1216,7 @@ const main = async () => {
       createSessionToken: (user) => auth.createToken(user),
       discardAccount: async (user) => {
         await dropUserDb(userDb, user)
+        signupBudget.giveBack()
         await centralDb.deleteAllCentralUserData(user)
       },
       discover: createDiscoveryCache(oidcClient),
@@ -1095,6 +1246,7 @@ const main = async () => {
 
   // Mount OAuth endpoints BEFORE body-parser (uses its own parsers)
   httpd.use(createOAuthRouter({ centralDb, webHost }))
+  httpd.use(createOAuthAppsRouter({ centralDb }))
 
   const liveHub = createLiveHub({ emit: emitLiveNotify, openChannel: openLiveChannel })
   const onNewTimelineEntry = (user: string) => {
@@ -1106,6 +1258,7 @@ const main = async () => {
   const federationQueueAbort = new AbortController()
   const queuedDelivery = await federationDelivery(boss, centralDb)
   const tagActorHost = () => readTagActorHost(centralDb)
+  const federationAllowPrivate = federationAllowsPrivateAddresses()
   // ActivityPub federation object (one instance, shared by the actor mount, the
   // MCP feed tools, and the REST feed router). `feedDeliver` fans a shared post
   // out to followers, fire-and-forget, so it's identical whether a post is
@@ -1131,6 +1284,10 @@ const main = async () => {
     },
     queuedDelivery ?? undefined,
     tagActorHost,
+    { allowPrivateAddress: federationAllowPrivate },
+  )
+  postListenCallbacks.push(() =>
+    warnOfRefusedOwnOrigin({ allowPrivateAddress: federationAllowPrivate, origin: webHost }),
   )
   // Resolves once every delivery in flight has ended; boss.stop must wait for it, since these
   // workers are not pg-boss's own and a closed pool would leave their jobs active.
@@ -1144,6 +1301,8 @@ const main = async () => {
   const feedDeps = {
     apiBaseUrl,
     federation: feedFederation,
+    hasLocalAccount: async (username: string) =>
+      !isDeletedUser(username) && (await userExists(userDb, username)),
     listLocalBoostCardHolders: createLocalBoostCardHolders({ listUsers: () => listUserNames(userDb) }),
     listRelayRecipients: () => relayRecipients(centralDb),
     origin: webHost,
@@ -1207,6 +1366,12 @@ const main = async () => {
       { disconnect: (user) => withings.disconnect(user), name: 'Withings' },
       { disconnect: (user) => wahoo.disconnect(user), name: 'Wahoo' },
       { disconnect: (user) => garminOAuth.disconnect(user), name: 'Garmin' },
+      {
+        disconnect: async (user) => {
+          await nextcloudService.disconnect(user)
+        },
+        name: 'Nextcloud',
+      },
     ],
     listUsers: () => listUserNames(userDb),
     notifyAdmins: notifyAdminsOfAccountDeletion({
@@ -1308,6 +1473,21 @@ const main = async () => {
       const article = toDeliverableArticle(post)
       if (article) {
         void deliverFeedArticleUpdate(feedDeps, user, article, droppedMentions).catch(
+          onDeliverError('update', user, post.id),
+        )
+      }
+    },
+    createdText: (user, post) => {
+      const text = toDeliverableText(post)
+      if (text) {
+        void deliverFeedTextPost(feedDeps, user, text).catch(onDeliverError('create', user, post.id))
+      }
+    },
+    updatedText: (user, post, droppedMentions) => {
+      revokeUnsharedStamps(user, post)
+      const text = toDeliverableText(post)
+      if (text) {
+        void deliverFeedTextUpdate(feedDeps, user, text, droppedMentions).catch(
           onDeliverError('update', user, post.id),
         )
       }
@@ -1527,6 +1707,7 @@ const main = async () => {
     try {
       const strengthScoreMetricsDeps = defaultStrengthScoreMetricsDeps()
       const ffmiMetricsDeps = defaultFfmiMetricsDeps()
+      const impliedIntakeMetricsDeps = defaultImpliedIntakeMetricsDeps()
       const fitnessScoreMetricDeps = defaultFitnessScoreMetricDeps()
       const workoutEffortsDeps = defaultWorkoutEffortsDeps()
       strengthScoreQueue = await createStrengthScoreQueue(boss, {
@@ -1545,6 +1726,10 @@ const main = async () => {
           {
             label: 'Workout effort metrics',
             refresh: (user) => refreshWorkoutEfforts(user, workoutEffortsDeps),
+          },
+          {
+            label: 'Estimated intake metric',
+            refresh: (user) => refreshImpliedIntakeMetric(user, impliedIntakeMetricsDeps),
           },
           {
             label: 'Fitness score metric',
@@ -1694,6 +1879,7 @@ const main = async () => {
   if (boss) {
     try {
       await createAuditLogPruneQueue(boss, {
+        cleanupExpiredOAuth: () => centralDb.cleanupExpiredOAuth(),
         getRetentionDays: () => centralDb.getAuditLogRetentionDays(),
         listUsers: () => listUserNames(userDb),
         prune: pruneAuditLog,
@@ -1704,6 +1890,7 @@ const main = async () => {
         pruneDeletedPeople,
         pruneDeletedTestRuns: (user, retentionDays) =>
           purgeDeletedTestRuns(user, new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000)),
+        pruneLinkCards: () => centralDb.pruneLinkCards(new Date(Date.now() - LINK_CARD_RETENTION_MS)),
         pruneSyncedOutboundSync,
         pruneUsageBefore: (day) => centralDb.pruneUsageBefore(day),
       })
@@ -1757,6 +1944,7 @@ const main = async () => {
     unfollowTag: (user, tag) => unfollowTag(feedDeps, user, tag),
   }
   const reactionActions = createReactionActions(feedDeps, feedDeliver)
+  const resolveFediverse = createFediverseResolver(feedDeps)
   const postUpdateResender = createPostUpdateResender({
     deliver: (user, post) => deliverPostUpdate(feedDeps, user, post),
     listPosts: listPublicFeedPosts,
@@ -1787,6 +1975,24 @@ const main = async () => {
     userExists: (username) => userExists(userDb, username),
     webHost,
   }
+
+  // Mounted before the global body parser, whose error would quote a body it cannot read.
+  httpd.use(
+    createMastodonApiRouter({
+      audit: (user, message, details) => void auditInfo(user, 'data', message, details),
+      domain: new URL(webHost).host,
+      scopedAuth: createScopedAuth({ accountGate, isDeletedUser, oauth: { centralDb } }),
+      statuses: createStatusDeps({
+        articleMentions,
+        deliver: feedDeliver,
+        isDeletedUser,
+        publishReply: createReplyPublisher(feedDeps, feedDeliver),
+        thread: challengeThreadDeps,
+        webHost,
+      }),
+      version: wellKnown.version,
+    }),
+  )
 
   // Mounted before the global body parser: the MCP router parses its own body
   // so it can trim tool-call arguments and keep JSON-RPC parse errors.
@@ -1819,6 +2025,7 @@ const main = async () => {
       discoverChallenges,
       dropbox: dropboxService,
       wahoo: wahooService,
+      nextcloud: nextcloudService,
       engineDeps,
       feedDeliver,
       threadFederation,
@@ -1836,7 +2043,9 @@ const main = async () => {
       onTrackWritten,
       oura,
       reactionActions,
+      resolveFediverse,
       reprocessGarminPushes: reprocessGarminPushesForUser,
+      sessionRevocation,
       resolveApiToken: resolveUserApiToken,
       retroEnrichTimeline,
       stravaQueue: stravaQueue ?? undefined,
@@ -1850,10 +2059,7 @@ const main = async () => {
 
   // ActivityPub federation (actor + WebFinger). Mounted BEFORE the JSON body
   // parser so Fedify owns the raw body of signed inbox POSTs. `gateFederation`
-  // restricts it to federation-owned paths: `integrateFederation` otherwise
-  // wraps EVERY non-GET body with `Readable.toWeb(req)` and next()s without
-  // consuming it, hanging `express.json()` on any large non-federation POST
-  // (e.g. a Health Connect batch > ~64 KB). `trust proxy` lets Fedify
+  // restricts it to federation-owned paths. `trust proxy` lets Fedify
   // reconstruct the external https URL from nginx's X-Forwarded-* headers, and
   // gives the rate limits the client's address. The default, `loopback`, trusts
   // the bundled nginx alone (proxy_pass http://127.0.0.1:3000): a direct remote
@@ -1919,7 +2125,7 @@ const main = async () => {
   // Ahead of the global parser, which skips a body already parsed: Garmin pushes can be large,
   // and Strava's 64-bit ids need the lossless parse.
   httpd.use('/webhooks/garmin', garminPushBodyParser(garminPushToken(sessionSecret)))
-  httpd.use('/webhooks/strava', stravaWebhookBodyParser())
+  httpd.use('/webhooks/strava', stravaWebhookBodyParser(stravaWebhookPathToken(sessionSecret)))
   httpd.use('/webhooks/oura', ouraWebhookBodyParser())
   httpd.use('/webhooks/wahoo', json({ limit: '64kb' }))
   httpd.use(json({ limit: '10mb' }))
@@ -1929,6 +2135,7 @@ const main = async () => {
 
   const authMiddleware = createAuthMiddleware(bearerUser, unauthorized, isDeletedUser, accountGate)
   const adminMiddleware = createAdminMiddleware(centralDb, unauthorized, forbidden)
+  const serviceRole = process.env.PGUSER
 
   registerAuthRoutes({
     httpd,
@@ -1938,6 +2145,9 @@ const main = async () => {
     failedLogins: rateLimits.failedLogins,
     invitationAuth,
     passwordOnly,
+    serviceRole,
+    sessionRevocation,
+    signupBudget,
     userDb,
     startEmailVerification,
     unauthorized,
@@ -1962,6 +2172,7 @@ const main = async () => {
     reprocessGarminPushes: reprocessGarminPushesForUser,
     dropbox: dropboxService,
     wahoo: wahooService,
+    nextcloud: nextcloudService,
   })
 
   registerOAuthRoutes({
@@ -2021,6 +2232,11 @@ const main = async () => {
     isReadOnly,
   })
 
+  const fetchPage = createGuardedFetch({ truncate: true })
+  configureLinkCards(
+    createLinkCards({ fetchCard: (url) => fetchLinkCard(url, { fetch: fetchPage }), store: centralDb }),
+  )
+
   let geocodeQueue: Awaited<ReturnType<typeof createGeocodeQueue>> | null = null
   if (boss) {
     try {
@@ -2056,6 +2272,8 @@ const main = async () => {
       insertPlace,
       loginToUserDb,
       resolveApiToken: resolveUserApiToken,
+      serviceRole,
+      userExists: (username) => userExists(userDb, username),
       readOnlyRefusal: (user) => safeRefusal(accountGate, user),
       onLocationInserted: (user, time) => {
         detectionTrigger.triggerDetectionForUser(user)
@@ -2097,6 +2315,8 @@ const main = async () => {
     },
     startEmailVerification,
     accountPlans,
+    sessionRevocation,
+    signupBudget,
     activityNotifier,
     autosharePreviewDeps: autoshareDeps,
     runNotificationAction: notificationActionRunner,
@@ -2122,6 +2342,7 @@ const main = async () => {
     garmin,
     homeAssistant,
     dropbox: dropboxService,
+    nextcloud: nextcloudService,
     httpd,
     postUpdateResender,
     articleMentions,
@@ -2137,6 +2358,7 @@ const main = async () => {
     publicTagActions,
     publicTagModeration,
     reactionActions,
+    resolveFediverse,
     retroEnrichTimeline,
     syncProvider,
     tagActorHost,

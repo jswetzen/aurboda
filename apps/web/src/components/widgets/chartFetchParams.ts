@@ -8,7 +8,7 @@ import {
 import type { FetchChartDataParams } from '../../state/api/chart-data'
 import type { FetchTrendParams } from '../../state/api/trends'
 
-import { EMA_HALF_LIFE_DEFAULT, MEASURE_HALF_LIFE_DEFAULT } from '../../utils/half-life'
+import { halfLifeDefault } from '../../utils/half-life'
 
 type BarsSource = Pick<
   BarChartConfig,
@@ -32,6 +32,7 @@ type TrendSource = Pick<
   | 'half_life_days'
   | 'measure'
   | 'missing_days'
+  | 'outlier_threshold'
   | 'pattern'
   | 'source_type'
 > &
@@ -59,7 +60,7 @@ export const barsFetchParams = (
 
 /** The trend query of a trend chart source: shared by the trend chart widget and a combined chart's trend layer. */
 export const trendFetchParams = (source: TrendSource, lookbackDays: number): FetchTrendParams => {
-  const { filter_field, filter_value, measure, missing_days, source_type } = source
+  const { filter_field, filter_value, measure, missing_days, outlier_threshold, source_type } = source
   return {
     ...(measure
       ? { filter_field, filter_value, measure }
@@ -67,11 +68,12 @@ export const trendFetchParams = (source: TrendSource, lookbackDays: number): Fet
           aggregation: source.aggregation ?? (source_type === 'metric' ? 'mean' : 'count'),
           display_period: source.display_period ?? 'monthly',
         }),
-    half_life_days: source.half_life_days ?? (measure ? MEASURE_HALF_LIFE_DEFAULT : EMA_HALF_LIFE_DEFAULT),
+    half_life_days: source.half_life_days ?? halfLifeDefault(source),
     lookback_days: lookbackDays,
     ...(source_type === 'journal' ? {} : { pattern: source.pattern ?? '' }),
     source_type,
     ...(missing_days ? { missing_days } : {}),
+    ...(outlier_threshold ? { outlier_threshold } : {}),
     ...journalChartFiltersOf(source),
   }
 }

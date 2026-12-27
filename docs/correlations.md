@@ -73,6 +73,14 @@ backward compatibility, but the web picker only offers **activity / tag** (one
 option) to avoid the confusing duplicate; it autocompletes from every
 `activity_type`, including former tags.
 
+### Patterns
+
+A selector's, trigger's or outcome's pattern (also `outcome_pattern`, `app` and `category`) is a
+JavaScript regular expression of at most 500 characters, matched ignoring case. One that is not a
+valid regular expression is searched for as plain text instead. Patterns run outside the server's
+main thread with a time limit, and one that takes too long on the data matches nothing, and is not
+tried again for ten minutes. An analysis takes at most 20 triggers.
+
 ## Event-outcome mode
 
 Surfaced through `get_generic_correlation` / `POST /correlations/generic` with an
@@ -619,6 +627,7 @@ its own inputs:
 | Generic correlation    | `POST /correlations/generic`, `get_generic_correlation`              | activities, app spans and metric samples in a window, and the days a window overlaps (from the baseline days and the compound-trigger days; for an `event` outcome from the analysed days) |
 | Continuous correlation | `POST /correlations/continuous`, `get_metric_correlation`            | the UTC days a window overlaps, on either side of a pair                                                                                                                                   |
 | Metric trend           | `GET /trends`, `get_trend` (`source_type: metric`)                   | samples inside a window; a day left without samples is skipped rather than counted as zero                                                                                                 |
+| Estimated intake       | `GET /metrics/implied-intake`, `get_implied_intake`                  | weigh-ins inside a window, and the calorie days a window overlaps                                                                                                                          |
 
 With `control=same_time` the activity impact reads its bins over the period widened by the control
 span, so the bins of a control day in a flagged window are left out too, and `excluded_points` then

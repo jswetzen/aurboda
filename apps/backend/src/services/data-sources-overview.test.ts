@@ -26,8 +26,9 @@ const noSettings: SourceSettings = {
   home_assistant_token_set: false,
   home_assistant_url: null,
   lastfm_username: null,
+  nextcloud_connected: false,
   oura_connected: false,
-  rescue_time_key: null,
+  rescue_time_key_set: false,
   strava_connected: false,
   withings_connected: false,
   wahoo_connected: false,
@@ -150,7 +151,7 @@ describe('buildDataSourcesOverview', () => {
   })
 
   test('a RescueTime key without recent data is configured', () => {
-    const overview = buildDataSourcesOverview(signals({ rescue_time_key: 'key' }))
+    const overview = buildDataSourcesOverview(signals({ rescue_time_key_set: true }))
 
     expect(source(overview, 'rescuetime')).toMatchObject({
       detail: 'Configured, no recent data',
@@ -162,7 +163,7 @@ describe('buildDataSourcesOverview', () => {
   test('ActivityWatch on the desktop and RescueTime overlap on computer screen time', () => {
     const overview = buildDataSourcesOverview(
       signals(
-        { rescue_time_key: 'key' },
+        { rescue_time_key_set: true },
         {
           productivity: [
             { is_mobile: false, source: 'activitywatch' },
@@ -264,12 +265,13 @@ describe('buildDataSourcesOverview', () => {
     const overview = buildDataSourcesOverview(
       signals({
         calendars: [
-          { name: 'Work', url: 'https://example.org/a.ics' },
-          { name: 'Home', url: 'https://example.org/b.ics' },
+          { name: 'Work', host: 'example.org', password_set: false, ref: '0123456789abcdef' },
+          { name: 'Home', host: 'example.org', password_set: false, ref: 'fedcba9876543210' },
         ],
         dropbox_connected: true,
         gravl_connection: 'token',
         lastfm_username: 'me',
+        nextcloud_connected: true,
         strava_connected: true,
         wahoo_connected: true,
       }),
@@ -283,6 +285,7 @@ describe('buildDataSourcesOverview', () => {
     expect(source(overview, 'lastfm')).toMatchObject({ detail: 'Connected', status: 'active' })
     expect(source(overview, 'strava').status).toBe('active')
     expect(source(overview, 'dropbox').status).toBe('active')
+    expect(source(overview, 'nextcloud').status).toBe('active')
     expect(source(overview, 'wahoo').status).toBe('active')
   })
 
