@@ -15,7 +15,7 @@ every operation without a bearer token names its audience in `x-audience`.
 | `federation` | Other Aurboda and ActivityPub servers (Mastodon and the like)                                    | 17         |
 | `webhook`    | Data providers and devices pushing data, and connected apps publishing with a token of their own | 24         |
 | `token_url`  | A client opening a URL that carries its own secret, without an Authorization header              | 3          |
-| `user`       | The web UI, the Android app and MCP clients, with an Aurboda bearer token                        | 518        |
+| `user`       | The web UI, the Android app and MCP clients, with an Aurboda bearer token                        | 519        |
 | `admin`      | Admins, with an Aurboda bearer token: the server's own settings and users                        | 30         |
 
 ## How URLs map
@@ -639,6 +639,7 @@ Which endpoints each client calls, found in its source.
 | POST   | `/api/metrics/custom/merge`                                 | `user`   | Merge custom metric                                   |
 | DELETE | `/api/metrics/custom/{name}`                                | `user`   | Delete custom metric                                  |
 | PATCH  | `/api/metrics/custom/{name}`                                | `user`   | Update custom metric                                  |
+| GET    | `/api/metrics/implied-intake`                               | `user`   | Estimate calorie intake                               |
 | DELETE | `/api/metrics/{metric}`                                     | `user`   | Delete metric measurement                             |
 | GET    | `/api/metrics/{metric}`                                     | `user`   | Query time series metrics                             |
 | DELETE | `/api/nextcloud`                                            | `user`   | Disconnect Nextcloud                                  |
@@ -1042,6 +1043,7 @@ bearer token, so a proxy sees only that path.
 | `get_goal_streaks`                  | GET    | `/api/goals/streaks`                                        | Get goal streaks                                      |
 | `get_hrv_activities_correlation`    | GET    | `/api/correlations/hrv-activities`                          | Correlate HRV with activities                         |
 | `get_impact_metrics`                | GET    | `/api/correlations/impact-metrics`                          | List impact metrics                                   |
+| `get_implied_intake`                | GET    | `/api/metrics/implied-intake`                               | Estimate calorie intake                               |
 | `get_import_job`                    | GET    | `/api/admin/imports/{id}`                                   | Get an import job                                     |
 | `get_item_value_identity`           | GET    | `/api/activity-types/{name}/item-values/identity`           | Get item value identity                               |
 | `get_joined_challenge`              | GET    | `/api/challenges/participations/{id}`                       | Get a joined challenge                                |
