@@ -18,6 +18,12 @@ describe('distanceText', () => {
     expect(distanceText(target(), 'kg')).toBe('Start 85.0 kg · Target 78.0 kg · 4.3 kg to go')
   })
 
+  test('percent values, and points between them', () => {
+    expect(distanceText(target({ remaining: 3.2, start_value: 24, value: 18 }), 'percent')).toBe(
+      'Start 24.0% · Target 18.0% · 3.2 points to go',
+    )
+  })
+
   test('leaves out what is not known or done', () => {
     expect(
       distanceText(target({ remaining: undefined, start_value: undefined, status: 'no_data' }), 'kg'),
@@ -63,6 +69,12 @@ describe('planText', () => {
     expect(planText(plan(-0.4), 'kg')).toMatch(/ · 0\.4 kg behind$/)
     expect(planText(plan(-0.04), 'kg')).toMatch(/ · on plan$/)
     expect(planText(plan(0, -0.04), 'kg')).toMatch(/^Plan: 0\.04 kg a week/)
+  })
+
+  test('percent metrics speak of points, without a second percentage', () => {
+    expect(planText(plan(0.4, -0.15), 'percent')).toBe(
+      'Plan: 0.15 points a week to arrive 1 Apr 2027 · 0.4 points ahead',
+    )
   })
 
   test('nothing without a plan or once reached', () => {

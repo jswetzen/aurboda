@@ -53,7 +53,7 @@ const open = async (initialGoal?: Goal) => {
   await settle()
 }
 const control = <T extends HTMLElement = HTMLInputElement>(label: string) => {
-  const id = [...root.querySelectorAll('label')].find((l) => l.textContent === label)?.htmlFor
+  const id = [...root.querySelectorAll('label')].find((l) => l.htmlFor && l.textContent === label)?.htmlFor
   return id ? root.querySelector<T>(`[id="${id}"]`) : null
 }
 const labels = () => [...root.querySelectorAll('.goal-field label')].map((l) => l.textContent)
@@ -152,9 +152,9 @@ describe('NewGoalForm', () => {
     })
   })
 
-  it('creates a weight goal, which has a target instead of bounds', async () => {
+  it('creates a goal to reach a weight, which has a target instead of bounds', async () => {
     await open()
-    await choose('Weight')
+    await choose('Value to reach')
     expect(control('Min')).toBeNull()
     submit()
     expect(onCreate).not.toHaveBeenCalled()
@@ -173,6 +173,41 @@ describe('NewGoalForm', () => {
       pattern: 'weight',
       source_type: 'metric',
       target: { value: 78 },
+    })
+  })
+
+  it('creates a goal to reach a body fat percentage at a weekly rate', async () => {
+    mocks.previewGoal.mockResolvedValue({ current: 24, title: 'Body Fat', unit: 'percent' })
+    await open()
+    await choose('Value to reach')
+    await pick('Metric', 'Body Fat')
+    expect(control<HTMLSelectElement>('Half-life')!.value).toBe('15')
+    const byName = <T extends HTMLElement>(name: string) =>
+      root.querySelector<T & { value: string }>(`[aria-label="${name}"]`)!
+    const enter = (name: string, value: string, event = 'input') =>
+      act(() => {
+        byName(name).value = value
+        byName(name).dispatchEvent(new Event(event, { bubbles: true }))
+      })
+    enter('Target', '18')
+    enter('Pace', 'rate', 'change')
+    enter('Weekly rate', '0.5')
+    await wait(450)
+    await settle()
+    expect(root.querySelector('.goal-field-hint')!.textContent).toBe(
+      'This weekly rate is about 0.12 points a week',
+    )
+    expect(current()).toBe('Current: 24%')
+    submit()
+    expect(onCreate).toHaveBeenCalledWith({
+      aggregation: 'mean',
+      display_period: 'daily',
+      goal_type: 'trend',
+      half_life_days: 15,
+      id: expect.any(String),
+      pattern: 'body_fat',
+      source_type: 'metric',
+      target: { rate_pct_per_week: 0.5, value: 18 },
     })
   })
 

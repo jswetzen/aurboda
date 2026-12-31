@@ -14,7 +14,7 @@ import type { GoalDraft } from './targetGoalEdits'
 import { formatMeasure, measureGoalLabel } from '../utils/measures'
 import { metricLabels } from '../utils/metricLabels'
 import { getDisplayUnit } from './goalEditing'
-import { formatTargetValue } from './targetGoalText'
+import { formatTargetValue, withUnit } from './targetGoalText'
 import { trendAggregationOf } from './trendGoalEdits'
 
 export const formatValue = (metric: string, value: number): string => {
@@ -145,7 +145,7 @@ export const goalCurrentText = (
   goal: GoalDraft,
   { current, unit }: Pick<GoalPreviewResponse, 'current' | 'unit'>,
 ): string => {
-  if (goal.goal_type === 'trend') return `${twoDecimals(current)} ${unit}`.trim()
+  if (goal.goal_type === 'trend') return withUnit(twoDecimals(current), unit)
   if (goal.goal_type === 'measure') {
     return `${twoDecimals(current)} ${activityMeasureUnits[goal.measure]}`.trim()
   }

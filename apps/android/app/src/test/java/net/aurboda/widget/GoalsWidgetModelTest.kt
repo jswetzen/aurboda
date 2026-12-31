@@ -235,6 +235,12 @@ class GoalsWidgetModelTest {
     }
 
     @Test
+    fun `a target goal in percent shows the sign`() {
+        val point = java.text.DecimalFormatSymbols.getInstance().decimalSeparator
+        assertEquals("24${point}3%", goalValueText(weight().copy(current = 24.31, unit = "percent")))
+    }
+
+    @Test
     fun `a target goal without data shows no value`() {
         assertEquals("–", goalValueText(weight(current = 0.0, progress = null, status = "no_data")))
     }

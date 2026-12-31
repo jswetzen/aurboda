@@ -151,13 +151,33 @@ function RateFields({ goal, onEdit }: Pick<TrendGoalFieldsProps, 'goal' | 'onEdi
   )
 }
 
-const halfLives = ({ half_life_days, measure }: TrendGoal): { label: string; value: number }[] => {
+type HalfLifeSource = Pick<TrendGoal, 'half_life_days' | 'measure'>
+
+const halfLives = ({ half_life_days, measure }: HalfLifeSource): { label: string; value: number }[] => {
   const options = halfLifeOptions(measure ?? '')
   return options.some((option) => option.value === half_life_days)
     ? options
     : [...options, { label: `${half_life_days} days`, value: half_life_days }].toSorted(
         (a, b) => a.value - b.value,
       )
+}
+
+export function HalfLifeField({
+  goal,
+  onChange,
+}: {
+  goal: HalfLifeSource
+  onChange: (days: number) => void
+}) {
+  return (
+    <SelectField label="Half-life" value={goal.half_life_days} onChange={(days) => onChange(Number(days))}>
+      {halfLives(goal).map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </SelectField>
+  )
 }
 
 export function TrendGoalFields({ goal, types, onEdit }: TrendGoalFieldsProps) {
@@ -178,17 +198,7 @@ export function TrendGoalFields({ goal, types, onEdit }: TrendGoalFieldsProps) {
         <MeasureFields goal={goal} types={types} onEdit={onEdit} />
       )}
       {!goal.measure && <RateFields goal={goal} onEdit={onEdit} />}
-      <SelectField
-        label="Half-life"
-        value={goal.half_life_days}
-        onChange={(days) => onEdit((g) => setTrendHalfLife(g, Number(days)))}
-      >
-        {halfLives(goal).map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </SelectField>
+      <HalfLifeField goal={goal} onChange={(days) => onEdit((g) => setTrendHalfLife(g, days))} />
     </>
   )
 }

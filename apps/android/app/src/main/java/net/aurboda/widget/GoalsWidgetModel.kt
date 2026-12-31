@@ -60,6 +60,7 @@ fun formatGoalValue(value: Double, unit: String): String =
 fun goalValueText(goal: WidgetGoalProgress): String =
     when {
         goal.targetStatus == "no_data" -> "–"
+        goal.targetValue != null && goal.unit == "percent" -> "%.1f%%".format(goal.current)
         goal.targetValue != null -> "%.1f %s".format(goal.current, goal.unit).trim()
         else -> formatGoalValue(goal.current, goal.unit)
     }

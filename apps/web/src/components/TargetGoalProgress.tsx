@@ -47,7 +47,7 @@ export function TargetGoalProgress({ goal, target, compact, streak }: TargetGoal
               {noteText(note)}
             </div>
           ))}
-          {goal.pattern === 'weight' && (
+          {(goal.pattern === 'weight' || goal.pattern === 'body_fat') && (
             <div class="goal-target-disclaimer">Trend estimate from your own data, not medical advice.</div>
           )}
         </>

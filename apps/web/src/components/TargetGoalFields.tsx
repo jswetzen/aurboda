@@ -1,7 +1,6 @@
-import { metricUnits } from '@aurboda/api-spec'
-import { useState } from 'preact/hooks'
+import { useId, useState } from 'preact/hooks'
 
-import { metricLabels } from '../utils/metricLabels'
+import { MetricPicker } from './MetricPicker'
 import {
   clearPace,
   type PaceMode,
@@ -9,10 +8,15 @@ import {
   setStartDate,
   setStartValue,
   setTargetDate,
+  setTargetHalfLife,
+  setTargetMetric,
   setTargetRate,
   setTargetValue,
   type TargetGoalDraft,
 } from './targetGoalEdits'
+import { perWeekText } from './targetGoalText'
+import { HalfLifeField } from './TrendGoalFields'
+import { type GoalPreview, useGoalPreview } from './useGoalPreview'
 
 interface TargetGoalFieldsProps {
   goal: TargetGoalDraft
@@ -23,11 +27,24 @@ interface TargetGoalFieldsProps {
 
 const inputValue = (e: Event): string => (e.target as HTMLInputElement).value
 
+/** What the typed percentage comes to, from the start value or else the trend now. */
+const rateHint = ({ target }: TargetGoalDraft, preview: GoalPreview): string | undefined => {
+  if (preview.status !== 'ready' || target.rate_pct_per_week === undefined) return undefined
+  const start = target.start_value ?? preview.current
+  return start > 0
+    ? `This weekly rate is about ${perWeekText((target.rate_pct_per_week / 100) * start, preview.unit)}`
+    : undefined
+}
+
 export function TargetGoalFields({ goal, showErrors, onEdit, onBlur }: TargetGoalFieldsProps) {
   const [chosenPace, setChosenPace] = useState<PaceMode>(() => paceMode(goal.target, 'none'))
   const { target } = goal
   const pace = paceMode(target, chosenPace)
-  const unit = metricUnits[goal.pattern as keyof typeof metricUnits] ?? ''
+  const metricId = useId()
+  const preview = useGoalPreview(goal)
+  const stored = preview.status === 'ready' ? preview.unit : ''
+  const unit = stored === 'percent' ? '%' : stored
+  const hint = rateHint(goal, preview)
 
   const changePace = (mode: PaceMode) => {
     setChosenPace(mode)
@@ -37,11 +54,14 @@ export function TargetGoalFields({ goal, showErrors, onEdit, onBlur }: TargetGoa
   return (
     <>
       <div class="goal-field metric-field">
-        <label>Target</label>
-        <span class="trend-label">
-          {metricLabels[goal.pattern] ?? goal.pattern} ({goal.half_life_days}-day half-life)
-        </span>
+        <label for={metricId}>Metric</label>
+        <MetricPicker
+          id={metricId}
+          value={goal.pattern}
+          onChange={(name) => onEdit((g) => setTargetMetric(g, name))}
+        />
       </div>
+      <HalfLifeField goal={goal} onChange={(days) => onEdit((g) => setTargetHalfLife(g, days))} />
 
       <div class={`goal-field target-field ${showErrors && target.value === undefined ? 'field-error' : ''}`}>
         <label>Reach</label>
@@ -98,7 +118,7 @@ export function TargetGoalFields({ goal, showErrors, onEdit, onBlur }: TargetGoa
               onBlur={onBlur}
               placeholder="-"
             />
-            <span class="unit">%</span>
+            <span class="unit">% of start</span>
           </div>
         </div>
       )}
@@ -129,6 +149,7 @@ export function TargetGoalFields({ goal, showErrors, onEdit, onBlur }: TargetGoa
           <span class="unit">{unit}</span>
         </div>
       </div>
+      {hint && <p class="goal-field-hint">{hint}</p>}
     </>
   )
 }
