@@ -1,6 +1,12 @@
 import type { TrendGoalTargetNote, TrendGoalTargetProgress } from '@aurboda/api-spec'
 
-export const formatTargetValue = (value: number, unit: string): string => `${value.toFixed(1)} ${unit}`.trim()
+export const withUnit = (text: string, unit: string): string =>
+  unit === 'percent' ? `${text}%` : `${text} ${unit}`.trim()
+
+export const formatTargetValue = (value: number, unit: string): string => withUnit(value.toFixed(1), unit)
+
+/** The unit of a difference: from 25% to 24% is one point, which "1%" would leave open. */
+const differenceUnit = (unit: string): string => (unit === 'percent' ? 'points' : unit)
 
 const shortDate = (key: string, withYear = true): string =>
   new Date(`${key}T00:00:00Z`).toLocaleDateString('en-GB', {
@@ -20,7 +26,7 @@ export const distanceText = (target: TrendGoalTargetProgress, unit: string): str
     ...(target.start_value !== undefined ? [`Start ${formatTargetValue(target.start_value, unit)}`] : []),
     `Target ${formatTargetValue(target.value, unit)}`,
     ...(target.remaining !== undefined && target.status !== 'reached'
-      ? [`${formatTargetValue(target.remaining, unit)} to go`]
+      ? [`${formatTargetValue(target.remaining, differenceUnit(unit))} to go`]
       : []),
   ].join(' · ')
 
@@ -46,15 +52,21 @@ export const projectionText = ({ projection, status }: TrendGoalTargetProgress):
 const aheadText = (aheadBy: number, unit: string): string => {
   const amount = Math.abs(aheadBy).toFixed(1)
   if (Number(amount) === 0) return 'on plan'
-  return `${amount} ${unit}`.trim() + (aheadBy > 0 ? ' ahead' : ' behind')
+  return withUnit(amount, differenceUnit(unit)) + (aheadBy > 0 ? ' ahead' : ' behind')
+}
+
+/** `0.5 kg a week`; finer for points, since body fat moves by a tenth or two a week. */
+export const perWeekText = (rate: number, unit: string): string => {
+  const amount = Math.abs(rate)
+  const digits = amount < 0.1 || (unit === 'percent' && amount < 1) ? 2 : 1
+  return `${withUnit(amount.toFixed(digits), differenceUnit(unit))} a week`
 }
 
 /** `Plan: 0.5 kg a week (0.6%) to arrive 1 Apr 2027 · 0.4 kg ahead`; nothing once reached. */
 export const planText = ({ plan, status }: TrendGoalTargetProgress, unit: string): string | undefined => {
   if (!plan || status === 'reached') return undefined
-  const rate = Math.abs(plan.rate_per_week)
-  const perWeek = `${rate.toFixed(rate < 0.1 ? 2 : 1)} ${unit}`.trim()
-  return `Plan: ${perWeek} a week (${plan.rate_pct_per_week.toFixed(1)}%) to arrive ${shortDate(plan.date)} · ${aheadText(plan.ahead_by, unit)}`
+  const share = unit === 'percent' ? '' : ` (${plan.rate_pct_per_week.toFixed(1)}%)`
+  return `Plan: ${perWeekText(plan.rate_per_week, unit)}${share} to arrive ${shortDate(plan.date)} · ${aheadText(plan.ahead_by, unit)}`
 }
 
 const levelPct: Record<TrendGoalTargetNote['level'], string> = { info: '0.5%', strong: '1.5%', warning: '1%' }

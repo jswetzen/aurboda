@@ -8,6 +8,8 @@ import {
   setStartDate,
   setStartValue,
   setTargetDate,
+  setTargetHalfLife,
+  setTargetMetric,
   setTargetRate,
   setTargetValue,
   type TargetDraft,
@@ -38,6 +40,16 @@ describe('edits', () => {
   test('the value, and an emptied one', () => {
     expect(setTargetValue(goal({}), '78.5').target).toEqual({ value: 78.5 })
     expect(setTargetValue(goal(full), '').target).not.toHaveProperty('value')
+  })
+
+  test('another metric keeps the dates and the pace, and drops the values and the half-life', () => {
+    const slow = setTargetHalfLife(goal(full), 30)
+    expect(slow).toMatchObject({ half_life_days: 30, target: full })
+    expect(setTargetMetric(slow, 'weight')).toBe(slow)
+    const fat = setTargetMetric(slow, 'body_fat')
+    expect(fat).toMatchObject({ half_life_days: 15, pattern: 'body_fat' })
+    expect(fat.target).toEqual({ date: '2027-04-01', start_date: '2027-01-01' })
+    expect(setTargetMetric(fat, 'weight').half_life_days).toBe(7)
   })
 
   test('a date and a rate replace each other, and no pace drops both', () => {

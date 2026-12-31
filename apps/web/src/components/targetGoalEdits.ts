@@ -29,6 +29,23 @@ const parseNumber = (raw: string): number | undefined => {
   return Number.isNaN(value) ? undefined : value
 }
 
+/** The values belong to the old metric; its dates and pace stay. */
+export const setTargetMetric = (goal: TargetGoalDraft, pattern: string): TargetGoalDraft => {
+  if (goal.pattern === pattern) return goal
+  const { start_value: _start, value: _value, ...target } = goal.target
+  return {
+    ...goal,
+    half_life_days: defaultTrendHalfLifeDays({ pattern, source_type: 'metric' }),
+    pattern,
+    target,
+  }
+}
+
+export const setTargetHalfLife = (goal: TargetGoalDraft, half_life_days: number): TargetGoalDraft => ({
+  ...goal,
+  half_life_days,
+})
+
 /** The target with `changes`, where undefined takes a field away. */
 const edited = (goal: TargetGoalDraft, changes: Partial<TargetDraft>): TargetGoalDraft => ({
   ...goal,

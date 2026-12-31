@@ -47,7 +47,7 @@ A trend goal on an activity type can instead be on a **measure** (`measure`, wit
 
 ### Target Goals
 
-A target goal is a trend goal on its way to a value: "weight to 78 kg", optionally by a date or at a weekly pace. It has a `target` instead of a min or max, and works for any metric whose trend is a mean (`source_type: "metric"`, `aggregation` `mean` or left out, no `measure`). Only a weight goal gets [health notes](#health-notes). There is no active switch: delete the goal to stop it.
+A target goal is a trend goal on its way to a value: "weight to 78 kg" or "body fat to 18 %", optionally by a date or at a weekly pace. It has a `target` instead of a min or max, and works for any metric whose trend is a mean (`source_type: "metric"`, `aggregation` `mean` or left out, no `measure`). Only a weight goal gets [health notes](#health-notes). There is no active switch: delete the goal to stop it.
 
 | Field of `target`   | Meaning                                                                                                                                        |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -201,7 +201,7 @@ the panel stays open with the error.
 | **Metric**           | A total over a rolling window, such as steps in 7 days                                                  |
 | **Activity measure** | The best or the total of a [measure](#measure-goals); needs an activity type with list items to measure |
 | **Trend**            | A moving average, such as runs per month (a [trend goal](#trend-goals))                                 |
-| **Weight**           | A weight for your trend to reach (a [target goal](#target-goals))                                       |
+| **Value to reach**   | A weight, body fat or other value for your trend to reach (a [target goal](#target-goals))              |
 
 Switching between the kinds keeps what was filled in for each.
 
@@ -228,7 +228,7 @@ A **measure goal** instead sets the activity type, an optional exercise filter (
 
 A **trend goal** sets the source (an activity type or a metric), the aggregation, the period it is given per (day, week or month) and the half-life. For an activity type with list items it can follow a measure instead, optionally for one exercise: the decaying best has no aggregation or period, and its half-life is 120 days by default. A trend goal has no window; its min and max are in the trend's own unit, such as "per month". A goal on a screen time category keeps its category, and its period and half-life can be changed. **Open in Chart Explorer** on its card shows the trend itself.
 
-A **target goal** is made with **Weight** under **+ New goal**: a 7-day half-life trend of your weight. Fill in the target, and under **Pace** choose no date, a date to arrive or a weekly rate in percent. The start date and start weight are filled in from today and the trend when the goal is saved, and can be edited; another start date, or an emptied start weight, reads the start weight from the trend again. A target goal on another metric is set over the API or MCP, and edited in the same fields.
+A **target goal** is made with **Value to reach** under **+ New goal**. Choose the metric, weight to begin with, and the half-life of its trend: 7 days for weight and 15 for the rest unless you pick another. A scale's body fat reading swings with hydration while body fat itself moves by a tenth or two of a point a week, so the slower trend suits it. Another metric clears the target and start value and keeps the dates and pace. Fill in the target, and under **Pace** choose no date, a date to arrive or a weekly rate in percent of the start value; below the fields is what it comes to in the metric's unit (0.5 % of 24 % body fat is 0.12 points a week). The start date and start value are filled in from today and the trend when the goal is saved, and can be edited; another start date, or an emptied start value, reads the start value from the trend again.
 
 ### From a chart
 

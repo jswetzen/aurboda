@@ -14,9 +14,9 @@ import { useGoalDraft } from './useGoalDraft'
 import { useMeasurableTypes } from './useMeasurableTypes'
 import './NewGoalForm.css'
 
-type GoalKind = Goal['goal_type'] | 'weight'
+type GoalKind = Goal['goal_type'] | 'target'
 
-const kindOf = (goal: GoalDraft): GoalKind => (isTargetGoal(goal) ? 'weight' : goal.goal_type)
+const kindOf = (goal: GoalDraft): GoalKind => (isTargetGoal(goal) ? 'target' : goal.goal_type)
 
 const KINDS: { hint: string; kind: GoalKind; label: string }[] = [
   {
@@ -31,9 +31,9 @@ const KINDS: { hint: string; kind: GoalKind; label: string }[] = [
   },
   { hint: 'A moving average, such as runs per month', kind: 'trend', label: 'Trend' },
   {
-    hint: 'A weight for your trend to reach, optionally by a date or at a weekly rate',
-    kind: 'weight',
-    label: 'Weight',
+    hint: 'A weight, body fat or other value for your trend to reach, optionally by a date or at a weekly rate',
+    kind: 'target',
+    label: 'Value to reach',
   },
 ]
 
@@ -49,7 +49,7 @@ const newGoalOf = (
       return newMeasureGoal(measurable, id)
     case 'trend':
       return newTrendGoal(id)
-    case 'weight':
+    case 'target':
       return newWeightGoal(id)
   }
 }
