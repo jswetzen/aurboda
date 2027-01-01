@@ -500,7 +500,6 @@
     "POST /metrics",
     "POST /metrics/custom",
     "POST /metrics/custom/merge",
-    "POST /metrics/recalculate-calories",
     "POST /nextcloud/contacts/links",
     "POST /nextcloud/login",
     "POST /nextcloud/login/poll",

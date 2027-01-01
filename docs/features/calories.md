@@ -98,19 +98,19 @@ Both metrics are stored in `time_series` with `source = 'aurboda'`. The `aurboda
 
 Calorie computation runs in five places:
 
-| Trigger                                                  | Range passed by caller       | Effective range after day-expansion |
-| -------------------------------------------------------- | ---------------------------- | ----------------------------------- |
-| Health Connect HR sync (`POST /sync/health-connect/...`) | HR-batch window (≈ minutes)  | The whole local day(s) it overlaps  |
-| Oura sync (sleep / session HR samples)                   | Sample range                 | Whole local day(s)                  |
-| Withings sync                                            | Span of new measurements     | Whole local day(s), at most 30 back |
-| Weight added, corrected or deleted                       | Its day to the next weigh-in | Whole local day(s), 31 per run      |
-| Manual recompute (website, `recalculate_calories`, REST) | User-provided, or full       | Whole local day(s)                  |
+| Trigger                                                    | Range passed by caller       | Effective range after day-expansion |
+| ---------------------------------------------------------- | ---------------------------- | ----------------------------------- |
+| Health Connect HR sync (`POST /sync/health-connect/...`)   | HR-batch window (≈ minutes)  | The whole local day(s) it overlaps  |
+| Oura sync (sleep / session HR samples)                     | Sample range                 | Whole local day(s)                  |
+| Withings sync                                              | Span of new measurements     | Whole local day(s), at most 30 back |
+| Weight added, corrected or deleted                         | Its day to the next weigh-in | Whole local day(s), 31 per run      |
+| Manual recompute (`recalculate_calories` MCP tool or REST) | User-provided, or full       | Whole local day(s)                  |
 
 Each day is computed from the weight, height, BMR and resting heart rate as of the end of that day, whatever other days are in the range. A day before the first weigh-in takes the one as of the end of the range.
 
 Calories follow the weight by themselves: every five minutes (pg-boss queue `strength-score-sweep`) Aurboda looks for weigh-ins that were added, corrected or deleted since the last run, whatever the source, and redoes each one's days: from its own day to the day of the next weigh-in, and at most 90 days on. A run does up to 31 days, latest first, and the next runs take the rest. Days before the first heart rate are left out, and days older than 31 days are not queued for Health Connect. The first run after an install or update only notes the time, so days already stored keep their values. What is left to do is kept in `derived_metric_state` under `calories_follow_weight`.
 
-A changed height, sex, birth date, BMR, resting heart rate or heart rate zone starts nothing. **Recalculate calories** on the metric pages of weight, `calories_total` and `calories_active`, and on Data sources > Aurboda, redoes up to 31 days. The MCP tool and REST take any range, or every day without one.
+A changed height, sex, birth date, BMR, resting heart rate or heart rate zone starts nothing. Recalculate with the MCP tool or REST, which take any range, or every day without one.
 
 Each call is authoritative for the day(s) it touches: it deletes any prior aurboda rows in the expanded range, and any `aurboda_gap_fill` rows, and re-writes from scratch. There is no incremental "skip already-computed minutes" optimisation any more — the operation is fast enough at one day at a time and avoids the partial-day inconsistency the prior incremental path could create.
 
