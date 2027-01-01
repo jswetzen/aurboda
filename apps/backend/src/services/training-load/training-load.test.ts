@@ -421,6 +421,8 @@ describe('getEffectiveSettings', () => {
 })
 
 describe('resolveHrMax', () => {
+  const ageBasedMax = 220 - (new Date().getFullYear() - 1985)
+
   test('prefers settings override', () => {
     expect(resolveHrMax(185, 195, '1985-01-01')).toBe(185)
   })
@@ -431,7 +433,7 @@ describe('resolveHrMax', () => {
 
   test('falls back to age-based estimate', () => {
     const result = resolveHrMax(undefined, undefined, '1985-01-01')
-    expect(result).toBe(179) // 220 - 41
+    expect(result).toBe(ageBasedMax)
   })
 
   test('uses ultimate fallback when nothing available', () => {
@@ -439,7 +441,7 @@ describe('resolveHrMax', () => {
   })
 
   test('ignores observed HR below 100 (probably resting data)', () => {
-    expect(resolveHrMax(undefined, 72, '1985-01-01')).toBe(179)
+    expect(resolveHrMax(undefined, 72, '1985-01-01')).toBe(ageBasedMax)
   })
 })
 
