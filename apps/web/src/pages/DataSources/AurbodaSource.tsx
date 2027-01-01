@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'preact/hooks'
 
 import { absoluteApiUrl } from '../../components/activitywatch-install'
+import { RecalculateCalories } from '../../components/RecalculateCalories'
 import { API_URL } from '../../config'
 import { fetchMetricTimeSeries, fetchUserSettings, updateUserSettings } from '../../state/api'
 import { auth } from '../../state/auth'
@@ -204,6 +205,8 @@ export function AurbodaSource() {
         </p>
         <CalorieEstimationStatus hasBirthDate={hasBirthDate} hasSex={hasSex} hasVo2Max={hasVo2Max} />
         <EnergySourceField current={userSettings?.energy_source ?? 'aurboda'} />
+        <h3>Recalculate calories</h3>
+        <RecalculateCalories />
       </section>
     </div>
   )

@@ -96,13 +96,18 @@ Both metrics are stored in `time_series` with `source = 'aurboda'`. The `aurboda
 
 ## Triggers
 
-Calorie computation runs in three places:
+Calorie computation runs in four places:
 
-| Trigger                                                    | Range passed by caller      | Effective range after day-expansion |
-| ---------------------------------------------------------- | --------------------------- | ----------------------------------- |
-| Health Connect HR sync (`POST /sync/health-connect/...`)   | HR-batch window (≈ minutes) | The whole local day(s) it overlaps  |
-| Oura sync (sleep / session HR samples)                     | Sample range                | Whole local day(s)                  |
-| Manual recompute (`recalculate_calories` MCP tool or REST) | User-provided, or full      | Whole local day(s)                  |
+| Trigger                                                  | Range passed by caller      | Effective range after day-expansion |
+| -------------------------------------------------------- | --------------------------- | ----------------------------------- |
+| Health Connect HR sync (`POST /sync/health-connect/...`) | HR-batch window (≈ minutes) | The whole local day(s) it overlaps  |
+| Oura sync (sleep / session HR samples)                   | Sample range                | Whole local day(s)                  |
+| Withings sync                                            | Span of new measurements    | Whole local day(s), at most 30 back |
+| Manual recompute (website, `recalculate_calories`, REST) | User-provided, or full      | Whole local day(s)                  |
+
+Each day is computed from the weight, height, BMR and resting heart rate as of the end of that day, whatever other days are in the range. A day before the first weigh-in takes the one as of the end of the range.
+
+A corrected or deleted weigh-in does not start a computation by itself. **Recalculate calories** on the metric pages of weight, `calories_total` and `calories_active`, and on Data sources > Aurboda, redoes up to 31 days: pick from the day of the weigh-in to the day of the next one. The MCP tool and REST take any range, or every day without one.
 
 Each call is authoritative for the day(s) it touches: it deletes any prior aurboda rows in the expanded range, and any `aurboda_gap_fill` rows, and re-writes from scratch. There is no incremental "skip already-computed minutes" optimisation any more — the operation is fast enough at one day at a time and avoids the partial-day inconsistency the prior incremental path could create.
 

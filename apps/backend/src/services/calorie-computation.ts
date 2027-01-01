@@ -202,23 +202,101 @@ const buildFullDayPoints = (
   return { active, total }
 }
 
+interface DayRange {
+  start: Date
+  end: Date
+}
+
+/** The next local midnight; the +26h buffer makes 23h and 25h days land on the right one. */
+const nextLocalDayStart = (dayStart: Date, timezone?: string): Date =>
+  getLocalDayStart(new Date(dayStart.getTime() + 26 * 60 * 60 * 1000), timezone)
+
+/** Every local day that [start, end) touches, whole. */
+const localDaysOverlapping = (start: Date, end: Date, timezone?: string): DayRange[] => {
+  const lastTouched = new Date(Math.max(end.getTime() - 1, start.getTime()))
+  const days: DayRange[] = []
+  let dayStart = getLocalDayStart(start, timezone)
+  while (dayStart <= lastTouched) {
+    const dayEnd = nextLocalDayStart(dayStart, timezone)
+    days.push({ end: dayEnd, start: dayStart })
+    dayStart = dayEnd
+  }
+  return days
+}
+
+interface CalorieInputs {
+  bmr: { value: number; source: 'lab' | 'mifflin_st_jeor' }
+  zoneCtx: ZoneMetsContext
+}
+
+/** The user's measurements as of just before `end`, or why calories cannot be computed from them. */
+const resolveCalorieInputs = async (
+  user: string,
+  settings: UserSettings,
+  person: { age: number; sex: BiologicalSex },
+  end: Date,
+): Promise<CalorieInputs | { skipped_reason: string }> => {
+  const asOf = new Date(end.getTime() - 1)
+  const weight = await getLatestMetricValue(user, 'weight', asOf)
+  if (weight === null) return { skipped_reason: 'no weight data' }
+  // The `height` metric is stored in metres (canonical unit 'm'); Mifflin-St Jeor
+  // needs centimetres, so convert before passing it in.
+  const heightMeters = await getLatestMetricValue(user, 'height', asOf, 3650)
+  const heightCm = heightMeters !== null ? heightMeters * 100 : null
+
+  const bmr = await resolveBmr(user, asOf, { ...person, height_cm: heightCm, weight_kg: weight })
+  if (bmr === null) return { skipped_reason: 'no BMR and no height for fallback' }
+
+  const restingHr = (await getLatestMetricValue(user, 'resting_heart_rate', asOf)) ?? DEFAULT_RESTING_HR
+  return { bmr, zoneCtx: resolveZoneMetsContext(settings, person.age, restingHr) }
+}
+
+const computeAndStoreDay = async (
+  user: string,
+  { start, end }: DayRange,
+  { bmr, zoneCtx }: CalorieInputs,
+  queueSync: boolean,
+): Promise<{ points_computed: number; points_stored: number }> => {
+  const hrData = await getTimeSeries(user, 'heart_rate', start, end)
+
+  await deleteTimeSeriesBySource(user, 'calories_active', 'aurboda', start, end)
+  await deleteTimeSeriesBySource(user, 'calories_active', 'aurboda_gap_fill', start, end)
+  await deleteTimeSeriesBySource(user, 'calories_total', 'aurboda', start, end)
+
+  const allHrPoints =
+    hrData.length === 0
+      ? []
+      : computeCaloriesPerMinuteZoneMets({
+          bmr_kcal_per_day: bmr.value,
+          hr_samples: hrData,
+          zone_context: zoneCtx,
+        })
+
+  // The hold-forward loop can extend up to MAX_HOLD_MINUTES-1 past the last
+  // HR sample's minute, so its tail may land in the next day. Clamp before
+  // writing/queueing so DB rows and outbound sync entries stay in lock-step.
+  const hrPoints = allHrPoints.filter((p) => p.time >= start && p.time < end)
+
+  const { total, active } = buildFullDayPoints(start.getTime(), end.getTime(), bmr.value / 1440, hrPoints)
+  await insertTimeSeries(user, [...total, ...active])
+  if (queueSync) await enqueueCalorieSync(user, hrPoints)
+
+  return { points_computed: hrPoints.length, points_stored: total.length + active.length }
+}
+
 /**
  * Compute and store calories for the local day(s) overlapping a time range.
  *
  * Because `calories_total` is sourced exclusively from aurboda per-minute
  * data (no fallback to HC/Garmin daily aggregates), the BMR/min floor must
- * cover every minute of every affected day — otherwise incremental HR
- * ingestion would leave most of the day empty. This function therefore
- * always expands the caller-provided [start, end) to full local-day
- * boundaries before fetching HR / writing rows.
+ * cover every minute of every affected day, so the caller's [start, end) is
+ * expanded to whole local days.
  *
- * Per affected day: HR-covered minutes get METs-scaled `calories_total`
- * and `calories_active`; uncovered minutes get a BMR/min floor for
- * `calories_total` (and no `calories_active` row).
+ * Each day is computed from the measurements as of its own end, so the result
+ * does not depend on which other days are in the range. A day before the first
+ * weigh-in (or height) takes the ones as of the range's end.
  *
- * Idempotent: each call deletes any prior aurboda rows in the expanded
- * range before writing. Subsequent ingestion windows that touch the same
- * day re-write the day from scratch — safe under upsert semantics.
+ * Idempotent: a day's prior aurboda rows are deleted before it is written.
  */
 export const computeAndStoreCalories = async (
   user: string,
@@ -232,81 +310,37 @@ export const computeAndStoreCalories = async (
   const sex = settings.sex as BiologicalSex | undefined
   if (!sex) return skippedResult('sex not set')
   if (!settings.birth_date) return skippedResult('birth_date not set')
-  const age = calculateAge(settings.birth_date)
-  const timezone = settings.device_timezone
+  const person = { age: calculateAge(settings.birth_date), sex }
 
-  // Expand to local-day boundaries so the BMR/min floor covers full days, not
-  // just the caller's HR-ingest window.
-  const expandedStart = getLocalDayStart(start, timezone)
-  // end is treated as exclusive; bump just past the last touched minute,
-  // then snap to next local midnight (DST-safe via getLocalDayStart on +26h).
-  const lastTouched = new Date(Math.max(end.getTime() - 1, start.getTime()))
-  const lastDayStart = getLocalDayStart(lastTouched, timezone)
-  const expandedEnd = getLocalDayStart(new Date(lastDayStart.getTime() + 26 * 60 * 60 * 1000), timezone)
+  const days = localDaysOverlapping(start, end, settings.device_timezone)
+  const inputsAt = (at: Date) => resolveCalorieInputs(user, settings, person, at)
+  const atRangeEnd = await inputsAt(days[days.length - 1].end)
+  const queueSync = !options?.skipSync && (settings.energy_source ?? 'aurboda') === 'aurboda'
 
-  const weight = await getLatestMetricValue(user, 'weight', expandedEnd)
-  if (weight === null) return skippedResult('no weight data')
-  // The `height` metric is stored in metres (canonical unit 'm'); Mifflin-St Jeor
-  // needs centimetres, so convert before passing it in.
-  const heightMeters = await getLatestMetricValue(user, 'height', expandedEnd, 3650)
-  const heightCm = heightMeters !== null ? heightMeters * 100 : null
-
-  const bmr = await resolveBmr(user, expandedEnd, { age, height_cm: heightCm, sex, weight_kg: weight })
-  if (bmr === null) return skippedResult('no BMR and no height for fallback')
-  const bmrPerMin = bmr.value / 1440
-
-  const restingHrMetric = await getLatestMetricValue(user, 'resting_heart_rate', expandedEnd)
-  const restingHr = restingHrMetric ?? DEFAULT_RESTING_HR
-  const zoneCtx = resolveZoneMetsContext(settings, age, restingHr)
-
-  const hrData = await getTimeSeries(user, 'heart_rate', expandedStart, expandedEnd)
-
-  // Always wipe any prior aurboda rows for the expanded range so this run
-  // becomes the new ground truth. (No 'force' option needed — every call is
-  // authoritative for the day(s) it touches.)
-  await deleteTimeSeriesBySource(user, 'calories_active', 'aurboda', expandedStart, expandedEnd)
-  await deleteTimeSeriesBySource(user, 'calories_active', 'aurboda_gap_fill', expandedStart, expandedEnd)
-  await deleteTimeSeriesBySource(user, 'calories_total', 'aurboda', expandedStart, expandedEnd)
-
-  // HR-derived per-minute zone-METs points (empty array is fine — every minute
-  // still gets a BMR/min floor from buildFullDayPoints below).
-  const allHrPoints =
-    hrData.length === 0
-      ? []
-      : computeCaloriesPerMinuteZoneMets({
-          bmr_kcal_per_day: bmr.value,
-          hr_samples: hrData,
-          zone_context: zoneCtx,
-        })
-
-  // The hold-forward loop can extend up to MAX_HOLD_MINUTES-1 past the last
-  // HR sample's minute — those tail buckets may land outside the expanded
-  // local-day range. Clamp before writing/queueing so DB rows and outbound
-  // sync entries stay in lock-step.
-  const hrPoints = allHrPoints.filter(
-    (p) => p.time.getTime() >= expandedStart.getTime() && p.time.getTime() < expandedEnd.getTime(),
-  )
-
-  const { total, active } = buildFullDayPoints(
-    expandedStart.getTime(),
-    expandedEnd.getTime(),
-    bmrPerMin,
-    hrPoints,
-  )
-
-  await insertTimeSeries(user, [...total, ...active])
-
-  if (!options?.skipSync && (settings.energy_source ?? 'aurboda') === 'aurboda') {
-    await enqueueCalorieSync(user, hrPoints)
+  const result: CalorieComputationResult = {
+    bmr_source: 'mifflin_st_jeor',
+    points_computed: 0,
+    points_stored: 0,
   }
-
-  await invalidateTrainingLoadImpulses(user, expandedStart)
-
-  return {
-    bmr_source: bmr.source,
-    points_computed: hrPoints.length,
-    points_stored: total.length + active.length,
+  let firstStored: Date | undefined
+  try {
+    for (const [index, day] of days.entries()) {
+      const own = index === days.length - 1 ? atRangeEnd : await inputsAt(day.end)
+      const inputs = 'skipped_reason' in own ? atRangeEnd : own
+      if ('skipped_reason' in inputs) {
+        result.skipped_reason = inputs.skipped_reason
+        continue
+      }
+      firstStored ??= day.start
+      const stored = await computeAndStoreDay(user, day, inputs, queueSync)
+      result.points_computed += stored.points_computed
+      result.points_stored += stored.points_stored
+      result.bmr_source = inputs.bmr.source
+    }
+  } finally {
+    if (firstStored) await invalidateTrainingLoadImpulses(user, firstStored)
   }
+  return result
 }
 
 /**
@@ -365,10 +399,7 @@ export const computeAndStoreCaloriesAll = async (
   const lastDay = getLocalDayStart(range.max, timezone)
 
   while (chunkStart.getTime() <= lastDay.getTime()) {
-    // Snap to next local midnight; +26h buffer handles spring-forward (23h
-    // days). getLocalDayStart truncates back to the local midnight, so a
-    // 23h or 25h day is handled correctly.
-    const nextChunkStart = getLocalDayStart(new Date(chunkStart.getTime() + 26 * 60 * 60 * 1000), timezone)
+    const nextChunkStart = nextLocalDayStart(chunkStart, timezone)
     const result = await computeAndStoreCalories(user, chunkStart, nextChunkStart, {
       skipSync: true,
     })

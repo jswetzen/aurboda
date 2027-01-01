@@ -1,0 +1,26 @@
+.recalculate-calories p {
+  margin: 0 0 0.75rem;
+}
+
+.recalculate-calories-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.recalculate-calories-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+
+.recalculate-calories-form input {
+  padding: 0.5rem;
+  font-size: 1rem;
+  border: 1px solid var(--neutral-l80);
+  border-radius: 4px;
+  box-sizing: border-box;
+}

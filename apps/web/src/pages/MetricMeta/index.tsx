@@ -18,6 +18,8 @@ import { useState } from 'preact/hooks'
 
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { MiniTrendChart } from '../../components/MiniTrendChart'
+import { RecalculateCalories } from '../../components/RecalculateCalories'
+import { offersCalorieRecalculation } from '../../components/RecalculateCalories/view'
 import {
   apiErrorMessage,
   deleteCustomMetric,
@@ -678,6 +680,13 @@ function MetricPage({ metricName }: { metricName: string }) {
         />
       ) : (
         <MeasurementsSection metric={metricName} unit={unit} aboveSettled={aboveSettled} />
+      )}
+
+      {offersCalorieRecalculation(metricName) && (
+        <section class="metric-meta-section">
+          <h2>Recalculate calories</h2>
+          <RecalculateCalories />
+        </section>
       )}
 
       <ImpliedIntakeSection metric={metricName} />
