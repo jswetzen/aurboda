@@ -653,6 +653,7 @@ Which endpoints each client calls, found in its source.
 | DELETE | `/api/metrics/custom/{name}`                                | `user`   | Delete custom metric                                  |
 | PATCH  | `/api/metrics/custom/{name}`                                | `user`   | Update custom metric                                  |
 | GET    | `/api/metrics/implied-intake`                               | `user`   | Estimate calorie intake                               |
+| POST   | `/api/metrics/recalculate-calories`                         | `user`   | Recalculate calories                                  |
 | DELETE | `/api/metrics/{metric}`                                     | `user`   | Delete metric measurement                             |
 | GET    | `/api/metrics/{metric}`                                     | `user`   | Query time series metrics                             |
 | PATCH  | `/api/metrics/{metric}`                                     | `user`   | Update metric measurement                             |
