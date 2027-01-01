@@ -275,6 +275,8 @@ import { backfillMealFoodItemNames } from './services/backfill-meal-food-item-na
 import { createAdminSay, createBearerUser } from './services/bearer-user.ts'
 import { triggerCalorieComputation } from './services/calorie-computation.ts'
 import { createCalorieQueue, type CalorieQueue } from './services/calorie-queue.ts'
+import { defaultCalorieRefreshDeps } from './services/calorie-refresh/deps.ts'
+import { refreshCaloriesAfterWeightChange } from './services/calorie-refresh/refresh.ts'
 import { closeCentralDb, getCentralDb, initializeCentralDb } from './services/central-db.ts'
 import { createChallengeDiscovery, defaultChallengeDiscoveryDeps } from './services/challenge-discovery.ts'
 import { leaveAllChallenges } from './services/challenge-federation.ts'
@@ -1787,6 +1789,7 @@ const main = async () => {
     try {
       const strengthScoreMetricsDeps = defaultStrengthScoreMetricsDeps()
       const ffmiMetricsDeps = defaultFfmiMetricsDeps()
+      const calorieRefreshDeps = defaultCalorieRefreshDeps()
       const impliedIntakeMetricsDeps = defaultImpliedIntakeMetricsDeps()
       const fitnessScoreMetricDeps = defaultFitnessScoreMetricDeps()
       const workoutEffortsDeps = defaultWorkoutEffortsDeps()
@@ -1794,9 +1797,13 @@ const main = async () => {
       strengthScoreQueue = await createStrengthScoreQueue(boss, {
         isReadOnly,
         listUsers: () => listUserNames(userDb),
-        // The fitness score goes after the metrics its scorecard rows may read, and the posts about what
+        // The estimated intake reads the calories, so these go before it. The fitness score goes after the metrics its scorecard rows may read, and the posts about what
         // got better after everything a challenge is scored on.
         refresh: refreshComputedMetrics([
+          {
+            label: 'Calories after a weight change',
+            refresh: (user) => refreshCaloriesAfterWeightChange(user, calorieRefreshDeps),
+          },
           {
             label: 'Fat-free mass index metrics',
             refresh: (user) => refreshFfmiMetrics(user, ffmiMetricsDeps),

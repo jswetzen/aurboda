@@ -96,18 +96,21 @@ Both metrics are stored in `time_series` with `source = 'aurboda'`. The `aurboda
 
 ## Triggers
 
-Calorie computation runs in four places:
+Calorie computation runs in five places:
 
-| Trigger                                                  | Range passed by caller      | Effective range after day-expansion |
-| -------------------------------------------------------- | --------------------------- | ----------------------------------- |
-| Health Connect HR sync (`POST /sync/health-connect/...`) | HR-batch window (≈ minutes) | The whole local day(s) it overlaps  |
-| Oura sync (sleep / session HR samples)                   | Sample range                | Whole local day(s)                  |
-| Withings sync                                            | Span of new measurements    | Whole local day(s), at most 30 back |
-| Manual recompute (website, `recalculate_calories`, REST) | User-provided, or full      | Whole local day(s)                  |
+| Trigger                                                  | Range passed by caller       | Effective range after day-expansion |
+| -------------------------------------------------------- | ---------------------------- | ----------------------------------- |
+| Health Connect HR sync (`POST /sync/health-connect/...`) | HR-batch window (≈ minutes)  | The whole local day(s) it overlaps  |
+| Oura sync (sleep / session HR samples)                   | Sample range                 | Whole local day(s)                  |
+| Withings sync                                            | Span of new measurements     | Whole local day(s), at most 30 back |
+| Weight added, corrected or deleted                       | Its day to the next weigh-in | Whole local day(s), 31 per run      |
+| Manual recompute (website, `recalculate_calories`, REST) | User-provided, or full       | Whole local day(s)                  |
 
 Each day is computed from the weight, height, BMR and resting heart rate as of the end of that day, whatever other days are in the range. A day before the first weigh-in takes the one as of the end of the range.
 
-A corrected or deleted weigh-in does not start a computation by itself. **Recalculate calories** on the metric pages of weight, `calories_total` and `calories_active`, and on Data sources > Aurboda, redoes up to 31 days: pick from the day of the weigh-in to the day of the next one. The MCP tool and REST take any range, or every day without one.
+Calories follow the weight by themselves: every five minutes (pg-boss queue `strength-score-sweep`) Aurboda looks for weigh-ins that were added, corrected or deleted since the last run, whatever the source, and redoes each one's days: from its own day to the day of the next weigh-in, and at most 90 days on. A run does up to 31 days, latest first, and the next runs take the rest. Days before the first heart rate are left out, and days older than 31 days are not queued for Health Connect. The first run after an install or update only notes the time, so days already stored keep their values. What is left to do is kept in `derived_metric_state` under `calories_follow_weight`.
+
+A changed height, sex, birth date, BMR, resting heart rate or heart rate zone starts nothing. **Recalculate calories** on the metric pages of weight, `calories_total` and `calories_active`, and on Data sources > Aurboda, redoes up to 31 days. The MCP tool and REST take any range, or every day without one.
 
 Each call is authoritative for the day(s) it touches: it deletes any prior aurboda rows in the expanded range, and any `aurboda_gap_fill` rows, and re-writes from scratch. There is no incremental "skip already-computed minutes" optimisation any more — the operation is fast enough at one day at a time and avoids the partial-day inconsistency the prior incremental path could create.
 
@@ -131,6 +134,7 @@ After deploy, run a full recompute via the MCP tool `recalculate_calories` (or `
 | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `apps/backend/src/services/calories.ts`            | Zone-METs formula, BMR estimator, MAX_HOLD_MINUTES, types                              |
 | `apps/backend/src/services/calorie-computation.ts` | Orchestration: BMR/zones resolution, day-aligned recompute                             |
+| `apps/backend/src/services/calorie-refresh/`       | Redoes the days of a changed weigh-in, in the five-minute sweep                        |
 | `apps/backend/src/db/time-series.ts`               | DB read/write, source filtering for aurbodaOnly metrics                                |
 | `apps/backend/src/db/energy-sources.ts`            | The user's `energy_source` as the sources calories are read from                       |
 | `apps/backend/src/db/cumulative-query.ts`          | Routes cumulative metrics to the aurbodaOnly source filter                             |

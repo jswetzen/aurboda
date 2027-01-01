@@ -28,8 +28,9 @@ export function RecalculateCalories() {
   return (
     <div class="recalculate-calories">
       <p>
-        Calories burned are worked out from your weight. After you correct or delete a weigh-in, recalculate
-        from its day to the day of the next weigh-in.
+        Calories burned follow your weight: add, correct or delete a weigh-in, and the days it counts for are
+        recalculated within a few minutes. Recalculate days yourself after changing your height, sex, birth
+        date or heart rate zones.
       </p>
       <div class="recalculate-calories-form">
         <label>
