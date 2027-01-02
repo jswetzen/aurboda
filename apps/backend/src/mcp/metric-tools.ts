@@ -298,7 +298,7 @@ export const registerMetricTools = (server: McpServer, user: string) => {
 
   server.tool(
     'recalculate_calories',
-    'Recalculate calories burned from HR data for a time range. Requires sex and birth_date in settings. Uses weight from Health Connect and VO2 max (measured or age/sex fallback). Omit start/end to recompute all historical data. Full recomputes run asynchronously and return immediately.',
+    'Recalculate calories burned from HR data for a time range. Requires sex and birth_date in settings. Whole local days are redone, each from the latest weight as of that day. Days whose weight is added, corrected or deleted are redone automatically within minutes; use this after changing height, sex, birth date or heart rate zones. Omit start/end to recompute all historical data. Full recomputes run asynchronously and return immediately.',
     {
       ...recalculateCaloriesBodySchema.shape,
       end: z.string().optional(),

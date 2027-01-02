@@ -268,7 +268,7 @@ export const paths: ZodOpenApiPathsObject = {
   '/metrics/recalculate-calories': {
     post: {
       description:
-        'Recalculate calories burned from heart-rate data for a time range, from the latest weight (any source), height, BMR (measured, or Mifflin-St Jeor) and resting heart rate with heart-rate-zone METs. Missing sex, birth date, weight or height is not an error: the answer is a 200 with `skipped_reason`. Send a JSON object; without both start and end every day is recomputed in the background, and the answer comes at once with `skipped_reason` saying so.',
+        'Recalculate calories burned from heart-rate data for the whole local days a time range touches, each from the latest weight (any source), height, BMR (measured, or Mifflin-St Jeor) and resting heart rate as of that day, with heart-rate-zone METs. Missing sex, birth date, weight or height is not an error: the answer is a 200 with `skipped_reason`. Send a JSON object; without both start and end every day is recomputed in the background, and the answer comes at once with `skipped_reason` saying so.',
       requestBody: {
         content: { 'application/json': { schema: recalculateCaloriesBodySchema } },
       },
